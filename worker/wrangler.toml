@@ -8,7 +8,7 @@ workers_dev = true
 # Lalu ganti id di bawah dengan id yang dicetak perintah itu.
 [[kv_namespaces]]
 binding = "STATE"
-id = "GANTI_DENGAN_ID_KV"
+id = "864055c2ec6b4c3eb2b27c088141e829"
 
 [observability]
 enabled = true

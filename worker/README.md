@@ -58,7 +58,7 @@ npx wrangler secret put GITHUB_TOKEN
 # 5. Daftarkan webhook. URL worker tercetak oleh `wrangler deploy`.
 curl -s -X POST "https://api.telegram.org/bot<TOKEN>/setWebhook" \
   -H "content-type: application/json" \
-  -d '{"url":"https://studio-konten-bot.<subdomain>.workers.dev/telegram","secret_token":"<TELEGRAM_SECRET>","allowed_updates":["message","callback_query"]}'
+  -d '{"url":"https://studio-konten-bot.farhanstudio.workers.dev/telegram","secret_token":"<TELEGRAM_SECRET>","allowed_updates":["message","callback_query"]}'
 
 # 6. Daftar perintah di menu Telegram
 curl -s -X POST "https://api.telegram.org/bot<TOKEN>/setMyCommands" \
