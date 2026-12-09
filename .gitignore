@@ -20,6 +20,11 @@ __pycache__/
 venv/
 .pytest_cache/
 
+# --- Cloudflare Worker ---
+worker/.wrangler/
+worker/node_modules/
+worker/.dev.vars
+
 # --- OS / editor ---
 Thumbs.db
 .DS_Store

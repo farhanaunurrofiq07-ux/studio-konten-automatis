@@ -1,0 +1,14 @@
+name = "studio-konten-bot"
+main = "src/index.js"
+compatibility_date = "2026-12-09"
+workers_dev = true
+
+# KV untuk status job: job_id, status, waktu, siapa yang menekan.
+# Buat namespace dengan: npx wrangler kv namespace create STATE
+# Lalu ganti id di bawah dengan id yang dicetak perintah itu.
+[[kv_namespaces]]
+binding = "STATE"
+id = "GANTI_DENGAN_ID_KV"
+
+[observability]
+enabled = true

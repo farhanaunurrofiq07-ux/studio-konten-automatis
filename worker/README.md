@@ -1,0 +1,161 @@
+# Bot persetujuan di Cloudflare Worker
+
+Folder ini berisi bot Telegram kecil yang berjalan di Cloudflare Worker.
+Tujuannya: tombol **Setuju** tetap bekerja saat laptop mati.
+
+Alurnya:
+
+1. Farhan menekan tombol di pesan preview Telegram.
+2. Telegram mengirim update ke worker lewat webhook `POST /telegram`.
+3. Worker memeriksa secret webhook, lalu memanggil GitHub
+   `repository_dispatch` dengan tipe `setuju` dan `job_id`.
+4. GitHub Actions menjalankan `produksi.yml`: render, unggah artifact,
+   kirim video ke Telegram.
+
+Worker tidak merender video. Worker hanya meneruskan perintah.
+
+## Isi folder
+
+| File | Guna |
+|---|---|
+| `wrangler.toml` | Nama worker, file utama, dan binding KV `STATE`. |
+| `src/index.js` | Seluruh logika bot: webhook, tombol, `/status`, `/batal`, `/help`. |
+
+## Secret worker
+
+Empat secret. Isi satu per satu. Jangan taruh nilainya di file.
+
+| Secret | Guna |
+|---|---|
+| `TELEGRAM_BOT_TOKEN` | Token bot dari BotFather. Dipakai worker mengirim dan mengubah pesan. |
+| `TELEGRAM_CHAT_ID` | Angka chat Farhan. Pesan dari chat lain diabaikan. |
+| `TELEGRAM_SECRET` | Nilai `secret_token` webhook. Request tanpa header yang sama ditolak 401. |
+| `GITHUB_TOKEN` | Fine-grained token repo ini dengan izin **Actions: Read and write**. Dipakai memicu `produksi.yml` dan membaca status run. |
+
+Tanpa `GITHUB_TOKEN`, worker tetap hidup, tetapi tombol Setuju tidak bisa
+memulai render. Worker akan mengubah pesan jadi "Gagal memicu render".
+
+## Deploy pertama
+
+Jalankan dari folder `worker/`. Nilai Cloudflare diambil dari `.env` di laptop
+(jangan diketik di chat).
+
+```bash
+# 1. Namespace KV untuk status job. Catat id yang dicetak.
+npx wrangler kv namespace create STATE
+
+# 2. Tempel id itu ke wrangler.toml pada baris id = "..."
+
+# 3. Deploy
+npx wrangler deploy
+
+# 4. Empat secret
+npx wrangler secret put TELEGRAM_BOT_TOKEN
+npx wrangler secret put TELEGRAM_CHAT_ID
+npx wrangler secret put TELEGRAM_SECRET
+npx wrangler secret put GITHUB_TOKEN
+
+# 5. Daftarkan webhook. URL worker tercetak oleh `wrangler deploy`.
+curl -s -X POST "https://api.telegram.org/bot<TOKEN>/setWebhook" \
+  -H "content-type: application/json" \
+  -d '{"url":"https://studio-konten-bot.<subdomain>.workers.dev/telegram","secret_token":"<TELEGRAM_SECRET>","allowed_updates":["message","callback_query"]}'
+
+# 6. Daftar perintah di menu Telegram
+curl -s -X POST "https://api.telegram.org/bot<TOKEN>/setMyCommands" \
+  -H "content-type: application/json" \
+  -d '{"commands":[{"command":"status","description":"Status 3 run produksi terakhir"},{"command":"batal","description":"Batalkan job yang menunggu"},{"command":"help","description":"Bantuan singkat"}]}'
+```
+
+Cek webhook aktif:
+
+```bash
+curl -s "https://api.telegram.org/bot<TOKEN>/getWebhookInfo"
+```
+
+## Deploy ulang
+
+Sesudah mengubah `src/index.js`:
+
+```bash
+cd worker
+npx wrangler deploy
+```
+
+Secret tidak perlu diisi ulang. KV juga tetap.
+
+## Ganti URL webhook
+
+Bila nama worker atau domain berubah, panggil `setWebhook` lagi dengan URL
+baru dan `secret_token` yang sama. Satu bot hanya punya satu webhook, jadi
+panggilan baru mengganti yang lama.
+
+## Mematikan webhook (kembali ke bot lokal)
+
+```bash
+curl -s -X POST "https://api.telegram.org/bot<TOKEN>/deleteWebhook"
+```
+
+Sesudah itu jalankan lagi bot lokal di laptop (lihat bawah).
+
+## Penting: webhook dan polling tidak bisa bersama
+
+Telegram hanya mengirim update ke satu tempat. Bila webhook aktif, perintah
+`getUpdates` (polling) milik bot lokal ditolak dengan error 409 Conflict.
+Jadi pilih satu:
+
+**Webhook aktif (laptop boleh mati):**
+
+```bash
+# Matikan bot lokal lebih dulu
+MSYS2_ARG_CONV_EXCL='*' /c/Windows/System32/schtasks.exe /End /TN "StudioKonten-Bot"
+MSYS2_ARG_CONV_EXCL='*' /c/Windows/System32/schtasks.exe /Change /TN "StudioKonten-Bot" /DISABLE
+```
+
+Atau lewat PowerShell:
+
+```powershell
+Stop-ScheduledTask -TaskName "StudioKonten-Bot"
+Disable-ScheduledTask -TaskName "StudioKonten-Bot"
+```
+
+**Kembali ke bot lokal (polling):**
+
+```bash
+# 1. Hapus webhook dulu
+curl -s -X POST "https://api.telegram.org/bot<TOKEN>/deleteWebhook"
+
+# 2. Nyalakan lagi task bot
+MSYS2_ARG_CONV_EXCL='*' /c/Windows/System32/schtasks.exe /Change /TN "StudioKonten-Bot" /ENABLE
+MSYS2_ARG_CONV_EXCL='*' /c/Windows/System32/schtasks.exe /Run /TN "StudioKonten-Bot"
+```
+
+Atau lewat PowerShell:
+
+```powershell
+Enable-ScheduledTask -TaskName "StudioKonten-Bot"
+Start-ScheduledTask -TaskName "StudioKonten-Bot"
+```
+
+Jangan hapus webhook sebelum worker hidup. Bila keduanya mati, tombol Setuju
+tidak dilayani siapa pun.
+
+## Uji lokal
+
+```bash
+cd worker
+npx wrangler dev --port 8787 --var TELEGRAM_BOT_TOKEN:token-palsu --var TELEGRAM_CHAT_ID:437393286 --var TELEGRAM_SECRET:uji --var GITHUB_TOKEN:token-palsu
+```
+
+Lalu, di terminal lain:
+
+```bash
+# Salah secret: harus 401
+curl -s -o /dev/null -w "%{http_code}\n" -X POST http://127.0.0.1:8787/telegram \
+  -H "X-Telegram-Bot-Api-Secret-Token: salah" -H "content-type: application/json" \
+  -d '{"update_id":1}'
+
+# Secret benar, chat lain: harus 200 dan diabaikan
+curl -s -X POST http://127.0.0.1:8787/telegram \
+  -H "X-Telegram-Bot-Api-Secret-Token: uji" -H "content-type: application/json" \
+  -d '{"update_id":2,"message":{"chat":{"id":1},"text":"/help"}}'
+```
