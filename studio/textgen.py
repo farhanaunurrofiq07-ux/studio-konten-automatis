@@ -74,13 +74,13 @@ def _post_json(url: str, payload: dict[str, Any], headers: dict[str, str], timeo
 
 
 # --- Provider -------------------------------------------------------------
-def _gemini(topic: str) -> str:
+def _gemini(topic: str, model: str) -> str:
     key = config.gemini_key()
     if not key:
         raise StudioError("GEMINI_API_KEY kosong")
     url = (
         f"https://generativelanguage.googleapis.com/v1beta/models/"
-        f"{config.gemini_model()}:generateContent?key={key}"
+        f"{model}:generateContent?key={key}"
     )
     data = _post_json(
         url,
@@ -94,14 +94,14 @@ def _gemini(topic: str) -> str:
     return data["candidates"][0]["content"]["parts"][0]["text"]
 
 
-def _groq(topic: str) -> str:
+def _groq(topic: str, model: str) -> str:
     key = config.groq_key()
     if not key:
         raise StudioError("GROQ_API_KEY kosong")
     data = _post_json(
         "https://api.groq.com/openai/v1/chat/completions",
         {
-            "model": config.groq_model(),
+            "model": model,
             "temperature": 0.8,
             "response_format": {"type": "json_object"},
             "messages": [
@@ -114,14 +114,14 @@ def _groq(topic: str) -> str:
     return data["choices"][0]["message"]["content"]
 
 
-def _openrouter(topic: str) -> str:
+def _openrouter(topic: str, model: str) -> str:
     key = config.openrouter_key()
     if not key:
         raise StudioError("OPENROUTER_API_KEY kosong")
     data = _post_json(
         "https://openrouter.ai/api/v1/chat/completions",
         {
-            "model": config.openrouter_model(),
+            "model": model,
             "temperature": 0.8,
             "messages": [
                 {"role": "system", "content": SYSTEM_PROMPT},
@@ -133,13 +133,13 @@ def _openrouter(topic: str) -> str:
     return data["choices"][0]["message"]["content"]
 
 
-def _cloudflare(topic: str) -> str:
+def _cloudflare(topic: str, model: str) -> str:
     account = config.cloudflare_account()
     token = config.cloudflare_token()
     if not (account and token):
         raise StudioError("CLOUDFLARE_ACCOUNT_ID / CLOUDFLARE_API_TOKEN kosong")
     data = _post_json(
-        f"https://api.cloudflare.com/client/v4/accounts/{account}/ai/run/{config.cloudflare_model()}",
+        f"https://api.cloudflare.com/client/v4/accounts/{account}/ai/run/{model}",
         {
             "messages": [
                 {"role": "system", "content": SYSTEM_PROMPT},
@@ -150,8 +150,11 @@ def _cloudflare(topic: str) -> str:
     )
     if not data.get("success", True):
         raise StudioError(f"Cloudflare menolak: {data.get('errors')}")
-    result = data.get("result", {})
-    return result.get("response") or json.dumps(result, ensure_ascii=False)
+    result = data.get("result") or {}
+    answer = result.get("response", result)
+    if isinstance(answer, str):
+        return answer
+    return json.dumps(answer, ensure_ascii=False)
 
 
 PROVIDERS = {
@@ -160,6 +163,11 @@ PROVIDERS = {
     "openrouter": _openrouter,
     "cloudflare": _cloudflare,
 }
+
+
+def models_for(provider: str) -> list[str]:
+    """Model premium dulu, lalu free tier, lalu versi di bawahnya."""
+    return config.model_chain(provider)
 
 
 # --- Lokal (tanpa internet) ----------------------------------------------
@@ -226,14 +234,27 @@ def generate_script(topic: str) -> dict[str, Any]:
             errors.append(f"{provider}: kuota harian habis")
             LOG.warning("Kuota %s habis, lanjut provider berikutnya", provider)
             continue
-        try:
-            raw = PROVIDERS[provider](topic)
+        models = models_for(provider)
+        if not models:
+            models = [""]
+        for model in models:
+            label = f"{provider} ({model or 'model bawaan'})"
+            try:
+                raw = PROVIDERS[provider](topic, model)
+            except Exception as exc:
+                errors.append(f"{label}: {exc}")
+                LOG.warning("Teks %s gagal: %s", label, exc)
+                continue
+            try:
+                script = _normalize(_parse(raw), topic, provider)
+            except Exception as exc:
+                errors.append(f"{label}: balasan tidak terbaca ({exc})")
+                LOG.warning("Teks %s gagal dibaca: %s", label, exc)
+                continue
             record_quota(provider, ok=True)
-            return _normalize(_parse(raw), topic, provider)
-        except Exception as exc:
-            record_quota(provider, ok=False)
-            errors.append(f"{provider}: {exc}")
-            LOG.warning("Teks %s gagal: %s", provider, exc)
+            script["model"] = model
+            return script
+        record_quota(provider, ok=False)
     LOG.warning("Semua provider teks gagal, pakai template lokal. %s", " | ".join(errors))
     result = _local(topic)
     result["fallback_reason"] = " | ".join(errors)

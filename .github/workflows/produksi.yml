@@ -1,0 +1,114 @@
+name: Produksi video
+
+# Dipicu tombol "Setuju" di Cloudflare Worker (repository_dispatch),
+# atau dijalankan manual dengan job_id.
+on:
+  repository_dispatch:
+    types: [setuju]
+  workflow_dispatch:
+    inputs:
+      job_id:
+        description: "ID job, contoh 2026-12-09-abc123"
+        required: true
+        type: string
+      format:
+        description: "Format keluaran"
+        required: true
+        default: both
+        type: choice
+        options:
+          - both
+          - "9:16"
+          - "16:9"
+
+permissions:
+  contents: read
+
+jobs:
+  render:
+    name: Render dan kirim
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Ambil kode
+        uses: actions/checkout@v4
+
+      - name: Pasang Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Pasang ffmpeg (paket apt, punya libass)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg fonts-dejavu-core
+
+      - name: Pasang dependensi Python
+        run: pip install -r requirements.txt
+
+      - name: Tentukan job dan format
+        id: param
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PAYLOAD_JOB: ${{ github.event.client_payload.job_id }}
+          PAYLOAD_FORMAT: ${{ github.event.client_payload.format }}
+          INPUT_JOB: ${{ inputs.job_id }}
+          INPUT_FORMAT: ${{ inputs.format }}
+        run: |
+          if [ "$EVENT_NAME" = "repository_dispatch" ]; then
+            JOB_ID="$PAYLOAD_JOB"
+            FORMAT="$PAYLOAD_FORMAT"
+          else
+            JOB_ID="$INPUT_JOB"
+            FORMAT="$INPUT_FORMAT"
+          fi
+          if [ -z "$JOB_ID" ]; then
+            echo "job_id kosong. Isi input job_id atau client_payload.job_id." >&2
+            exit 1
+          fi
+          if [ -z "$FORMAT" ]; then
+            FORMAT="both"
+          fi
+          echo "job_id=$JOB_ID" >> "$GITHUB_OUTPUT"
+          echo "format=$FORMAT" >> "$GITHUB_OUTPUT"
+
+      - name: Siapkan klip (mode mock bila clips/ kosong)
+        run: python -m studio mock-clips --count 6
+
+      - name: Render video
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          python -m studio render \
+            --job "${{ steps.param.outputs.job_id }}" \
+            --format "${{ steps.param.outputs.format }}"
+
+      - name: Unggah hasil sebagai artifact
+        id: upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: video-${{ steps.param.outputs.job_id }}
+          path: output/${{ steps.param.outputs.job_id }}/*.mp4
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Kirim ke Telegram
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          ARTIFACT_URL: ${{ steps.upload.outputs.artifact-url }}
+        run: |
+          python -m studio deliver --job "${{ steps.param.outputs.job_id }}"
+
+      - name: Lapor kegagalan ke Telegram
+        if: failure()
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          python - <<'PY'
+          from studio import notifier
+          notifier.notify_failure("render (GitHub Actions)", "Render gagal. Buka tab Actions untuk detail.")
+          PY

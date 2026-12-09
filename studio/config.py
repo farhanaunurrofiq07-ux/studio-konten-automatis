@@ -133,7 +133,11 @@ def gemini_key() -> str:
 
 
 def gemini_model() -> str:
-    return env("GEMINI_MODEL", "gemini-2.0-flash")
+    return env("GEMINI_MODEL", "gemini-4-carbon")
+
+
+def gemini_model_free() -> str:
+    return env("GEMINI_MODEL_FREE", "gemini-3.5-flash-lite")
 
 
 def groq_key() -> str:
@@ -141,7 +145,11 @@ def groq_key() -> str:
 
 
 def groq_model() -> str:
-    return env("GROQ_MODEL", "llama-3.3-70b-versatile")
+    return env("GROQ_MODEL", "openai/gpt-oss-120b")
+
+
+def groq_model_free() -> str:
+    return env("GROQ_MODEL_FREE", "openai/gpt-oss-20b")
 
 
 def openrouter_key() -> str:
@@ -149,7 +157,11 @@ def openrouter_key() -> str:
 
 
 def openrouter_model() -> str:
-    return env("OPENROUTER_MODEL", "meta-llama/llama-3.3-70b-instruct:free")
+    return env("OPENROUTER_MODEL", "meta-llama/llama-3.3-70b-instruct")
+
+
+def openrouter_model_free() -> str:
+    return env("OPENROUTER_MODEL_FREE", "nvidia/nemotron-3-ultra-550b-a55b:free")
 
 
 def cloudflare_account() -> str:
@@ -161,10 +173,64 @@ def cloudflare_token() -> str:
 
 
 def cloudflare_model() -> str:
-    return env("CLOUDFLARE_MODEL", "@cf/meta/llama-3.1-8b-instruct")
+    return env("CLOUDFLARE_MODEL", "@cf/meta/llama-3.3-70b-instruct-fp8-fast")
+
+
+def cloudflare_model_free() -> str:
+    return env("CLOUDFLARE_MODEL_FREE", "@cf/meta/llama-3.1-8b-instruct")
+
+
+# Urutan model tiap provider: premium dulu, lalu free tier, lalu versi di bawahnya.
+MODEL_DEFAULTS: dict[str, list[str]] = {
+    "gemini": [
+        "gemini-4-carbon",
+        "gemini-4-neon",
+        "gemini-4-hydrogen",
+        "gemini-3.8-flash",
+        "gemini-3.5-flash-lite",
+    ],
+    "groq": ["openai/gpt-oss-120b", "openai/gpt-oss-20b"],
+    "openrouter": [
+        "meta-llama/llama-3.3-70b-instruct",
+        "google/gemini-4-hydrogen",
+        "nvidia/nemotron-3-ultra-550b-a55b:free",
+        "google/gemma-4-31b-it:free",
+    ],
+    "cloudflare": [
+        "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+        "@cf/meta/llama-3.1-8b-instruct",
+    ],
+}
+
+
+def model_chain(provider: str) -> list[str]:
+    """Daftar model untuk satu provider. Bisa ditimpa lewat <PROVIDER>_MODELS."""
+    override = env(f"{provider.upper()}_MODELS")
+    if override:
+        names = [item.strip() for item in override.split(",")]
+    else:
+        names = list(MODEL_DEFAULTS.get(provider, []))
+        if not names:
+            pairs = {
+                "gemini": (gemini_model(), gemini_model_free()),
+                "groq": (groq_model(), groq_model_free()),
+                "openrouter": (openrouter_model(), openrouter_model_free()),
+                "cloudflare": (cloudflare_model(), cloudflare_model_free()),
+            }
+            names = list(pairs.get(provider, ()))
+    chain: list[str] = []
+    for name in names:
+        if name and name not in chain:
+            chain.append(name)
+    return chain
 
 
 # --- Render ---------------------------------------------------------------
+def is_windows() -> bool:
+    """Windows atau Linux. Bagian khusus Windows dilewati di Linux."""
+    return os.name == "nt"
+
+
 def font_path() -> str:
     custom = env("STUDIO_FONT")
     if custom and Path(custom).exists():
@@ -173,10 +239,21 @@ def font_path() -> str:
         Path("C:/Windows/Fonts/arial.ttf"),
         Path("C:/Windows/Fonts/segoeui.ttf"),
         Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"),
+        Path("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"),
+        Path("/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf"),
+        Path("/usr/share/fonts/TTF/DejaVuSans.ttf"),
     ):
         if candidate.exists():
             return str(candidate)
     return ""
+
+
+def font_name() -> str:
+    """Nama keluarga font untuk subtitle ASS (harus ada di sistem)."""
+    custom = env("STUDIO_FONT_NAME")
+    if custom:
+        return custom
+    return "Arial" if is_windows() else "DejaVu Sans"
 
 
 def fps() -> int:

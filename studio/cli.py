@@ -2,12 +2,13 @@
 from __future__ import annotations
 
 import argparse
+import os
 import platform
 import sys
 from pathlib import Path
 
 from . import __version__, assets, config, notifier, pipeline, renderer, scheduler, textgen
-from .storage import list_jobs, load_job, quota_snapshot
+from .storage import list_jobs, load_job, next_topic, quota_snapshot
 from .utils import (
     LOG,
     StudioError,
@@ -17,6 +18,85 @@ from .utils import (
     media_duration,
     setup_logging,
 )
+
+
+SEND_LIMIT = 49 * 1024 * 1024  # Telegram menolak video di atas 50 MB.
+
+
+def cmd_plan(args: argparse.Namespace) -> int:
+    """Ambil topik berikutnya, buat ide + skrip + shot list. Dipakai GitHub Actions."""
+    topic = next_topic()
+    job = pipeline.create_from_topic(topic)
+    script = job.script
+    provider = script.get("provider", "-")
+    model = script.get("model", "-")
+    print(f"Topik: {topic}")
+    print(f"Job: {job.id}")
+    print(f"Judul: {script.get('title')}")
+    for index, line in enumerate(script.get("lines", []), start=1):
+        print(f"  {index}. {line}")
+    print(f"Teks: {provider} / {model}")
+    print(f"Shot list: {job.shots_path}")
+    print(f"JOB_ID={job.id}")
+    if config.telegram_enabled() and not args.no_notify:
+        summary = "\n".join(
+            [
+                "Rencana harian siap",
+                f"Job: {job.id}",
+                f"Topik: {topic}",
+                f"Judul: {script.get('title')}",
+                f"Teks: {provider} / {model}",
+                "",
+                *[f"{i}. {line}" for i, line in enumerate(script.get("lines", []), start=1)],
+                "",
+                f"Render: python -m studio render --job {job.id} --format 9:16",
+            ]
+        )
+        try:
+            notifier.Telegram().send_message(summary)
+            print("Ringkasan terkirim ke Telegram.")
+        except Exception as exc:
+            print(f"Ringkasan gagal dikirim: {exc}")
+    return 0
+
+
+def cmd_deliver(args: argparse.Namespace) -> int:
+    """Kirim hasil render ke Telegram. Video di atas 50 MB diganti tautan artifact."""
+    job = load_job(args.job)
+    if not config.telegram_enabled():
+        print("Telegram belum diisi. Video tidak dikirim.")
+        return 3
+    if not job.outputs:
+        print(f"Job {job.id} belum punya hasil render.")
+        return 2
+    tg = notifier.Telegram()
+    artifact = args.artifact_url or os.environ.get("ARTIFACT_URL", "")
+    failed = 0
+    for fmt, path in job.outputs.items():
+        file_path = Path(path)
+        if not file_path.exists():
+            print(f"{fmt}: file tidak ada ({file_path.name})")
+            failed += 1
+            continue
+        size = file_path.stat().st_size
+        caption = (
+            f"Video {fmt} siap ditinjau\n"
+            f"Job: {job.id}\n"
+            f"Judul: {job.script.get('title', job.topic)}\n"
+            f"Ukuran: {size / 1_048_576:.1f} MB"
+        )
+        if size <= SEND_LIMIT:
+            try:
+                tg.send_video(file_path, caption, keyboard=notifier.approval_keyboard(job.id))
+                print(f"{fmt}: terkirim ({size / 1_048_576:.1f} MB)")
+            except Exception as exc:
+                print(f"{fmt}: gagal kirim video ({exc})")
+                failed += 1
+        else:
+            link = artifact or "(tautan artifact tidak tersedia)"
+            tg.send_message(f"{caption}\n\nVideo lebih dari 50 MB. Unduh di sini:\n{link}")
+            print(f"{fmt}: terlalu besar ({size / 1_048_576:.1f} MB), kirim tautan artifact")
+    return 0 if failed == 0 else 2
 
 
 def cmd_init(args: argparse.Namespace) -> int:
@@ -250,6 +330,15 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--job", required=True)
     p.add_argument("--folder", required=True)
     p.set_defaults(func=cmd_attach_job)
+
+    p = sub.add_parser("plan", help="topik berikutnya -> ide + skrip + shot list (GitHub Actions)")
+    p.add_argument("--no-notify", action="store_true")
+    p.set_defaults(func=cmd_plan)
+
+    p = sub.add_parser("deliver", help="kirim hasil render ke Telegram (GitHub Actions)")
+    p.add_argument("--job", required=True)
+    p.add_argument("--artifact-url", default="")
+    p.set_defaults(func=cmd_deliver)
 
     p = sub.add_parser("notify", help="kirim preview + tombol ke Telegram")
     p.add_argument("--job", required=True)

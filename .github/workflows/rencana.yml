@@ -1,0 +1,92 @@
+name: Rencana harian
+
+# Setiap hari 07:00 WIB (00:00 UTC), atau tombol "Run workflow".
+on:
+  schedule:
+    - cron: "0 0 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: rencana-harian
+  cancel-in-progress: false
+
+jobs:
+  rencana:
+    name: Ide, skrip, shot list
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Ambil kode
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Pasang Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Pasang ffmpeg dan font
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg fonts-dejavu-core
+
+      - name: Pasang dependensi Python
+        run: pip install -r requirements.txt
+
+      - name: Cek lingkungan
+        run: python -m studio doctor
+
+      - name: Buat ide, skrip, dan shot list
+        id: plan
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          set -o pipefail
+          python -m studio plan | tee plan.log
+          JOB_ID="$(grep -oE '^JOB_ID=.+$' plan.log | head -1 | cut -d= -f2)"
+          echo "job_id=$JOB_ID" >> "$GITHUB_OUTPUT"
+          {
+            echo "### Rencana harian"
+            echo ""
+            echo '```'
+            cat plan.log
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Simpan content_plan.csv dan job
+        run: |
+          git config user.name "studio-konten-bot"
+          git config user.email "actions@users.noreply.github.com"
+          git add content_plan.csv
+          JOB_ID="${{ steps.plan.outputs.job_id }}"
+          if [ -n "$JOB_ID" ] && [ -d "jobs/$JOB_ID" ]; then
+            git add -f "jobs/$JOB_ID/job.json" "jobs/$JOB_ID/shots.csv"
+          fi
+          if git diff --cached --quiet; then
+            echo "Tidak ada perubahan untuk di-commit."
+          else
+            git commit -m "Rencana harian ${JOB_ID}"
+            git push
+          fi
+
+      - name: Lapor kegagalan ke Telegram
+        if: failure()
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          python - <<'PY'
+          from studio import notifier
+          notifier.notify_failure("rencana harian (GitHub Actions)", "Langkah workflow gagal. Buka tab Actions untuk detail.")
+          PY

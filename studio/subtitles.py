@@ -5,6 +5,8 @@ import textwrap
 from pathlib import Path
 from typing import Any
 
+from . import config
+
 ASS_HEADER = """[Script Info]
 ScriptType: v4.00+
 WrapStyle: 2
@@ -55,7 +57,8 @@ def build_ass(
     font_size = 62 if portrait else 52
     margin = int(width * 0.07)
     bottom = int(height * (0.16 if portrait else 0.08))
-    font = "Arial"
+    # Arial di Windows, DejaVu Sans di Linux. Bisa ditimpa lewat STUDIO_FONT_NAME.
+    font = config.font_name()
     header = ASS_HEADER.format(
         w=width, h=height, font=font, size=font_size, outline=4,
         margin=margin, bottom=bottom

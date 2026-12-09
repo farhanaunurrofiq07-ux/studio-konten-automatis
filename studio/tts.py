@@ -31,6 +31,9 @@ def synthesize(text: str, out_path: Path) -> TTSResult:
     out_path.parent.mkdir(parents=True, exist_ok=True)
     errors: list[str] = []
     for provider in config.tts_provider_order():
+        if provider == "sapi" and not config.is_windows():
+            LOG.info("TTS sapi dilewati: hanya tersedia di Windows")
+            continue
         try:
             if provider == "edge":
                 path = _edge(text, out_path)
@@ -46,6 +49,11 @@ def synthesize(text: str, out_path: Path) -> TTSResult:
         except Exception as exc:
             errors.append(f"{provider}: {exc}")
             LOG.warning("TTS %s gagal: %s", provider, exc)
+    if not errors:
+        raise StudioError(
+            "Tidak ada provider TTS yang bisa dipakai di sistem ini. "
+            "Isi TTS_PROVIDERS dengan edge atau silent."
+        )
     raise StudioError("Semua provider TTS gagal. " + " | ".join(errors))
 
 

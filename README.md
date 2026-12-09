@@ -154,16 +154,20 @@ ambil topik dari `content_plan.csv` -> skrip -> shot list -> narasi -> render 9:
 
 **Teks** (urutan dari `TEXT_PROVIDERS`):
 
-| Provider | Batas gratis |
+| Provider | Urutan model (`<PROVIDER>_MODELS`) |
 |---|---|
-| Gemini API | ±1.400 request/hari |
-| Groq | 30 RPM, 1.000 request/hari |
-| OpenRouter `:free` | 20 RPM, 50 request/hari |
-| Cloudflare Workers AI | 10.000 neuron/hari |
+| Gemini API | `gemini-4-carbon` -> `gemini-4-neon` -> `gemini-4-hydrogen` -> `gemini-3.8-flash` -> `gemini-3.5-flash-lite` |
+| Groq | `openai/gpt-oss-120b` -> `openai/gpt-oss-20b` |
+| OpenRouter | `meta-llama/llama-3.3-70b-instruct` -> `google/gemini-4-hydrogen` -> `nvidia/nemotron-3-ultra-550b-a55b:free` -> `google/gemma-4-31b-it:free` |
+| Cloudflare Workers AI | `@cf/meta/llama-3.3-70b-instruct-fp8-fast` -> `@cf/meta/llama-3.1-8b-instruct` |
 | lokal | template offline, tanpa batas |
 
-Bila satu provider gagal atau kuotanya habis, pipeline pindah ke provider
-berikutnya. Pemakaian dicatat di `data\quotas.json` (reset tiap hari WIB).
+Aturan yang sama berlaku di semua provider: model premium dulu. Bila model itu
+gagal atau kuotanya habis, provider yang sama langsung pindah ke model free
+tier, lalu ke versi di bawahnya, sampai daftar habis. Sesudah itu pipeline
+pindah ke provider berikutnya. Urutan diatur di `*_MODELS` pada `.env`
+(pisahkan dengan koma). Pemakaian dicatat di `data\quotas.json` (reset tiap
+hari WIB).
 
 **Narasi**: edge-tts -> Windows SAPI -> audio senyap. Render tidak pernah berhenti
 karena TTS gagal.

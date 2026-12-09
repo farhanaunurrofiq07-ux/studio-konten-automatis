@@ -1,33 +1,25 @@
-# Rahasia - jangan pernah commit
+# --- Rahasia: tidak boleh masuk repo ---
 .env
 .env.*
 !.env.example
 
-# Hasil kerja (besar, bisa dibuat ulang)
+# --- Hasil kerja dan data lokal ---
 output/
+data/
+clips/
 jobs/
 logs/
-data/*.json
 tools/
+*.log
+*.tmp
+
+# --- Python ---
 __pycache__/
 *.py[cod]
 .venv/
 venv/
+.pytest_cache/
 
-# Media
-*.mp4
-*.mp3
-*.wav
-*.m4a
-*.ass
-
-# Klip Kaggle dan musik besar tidak ikut repo
-clips/inbox/*
-!clips/inbox/.gitkeep
-assets/music/*
-!assets/music/.gitkeep
-
-# OS
+# --- OS / editor ---
 Thumbs.db
-desktop.ini
 .DS_Store
