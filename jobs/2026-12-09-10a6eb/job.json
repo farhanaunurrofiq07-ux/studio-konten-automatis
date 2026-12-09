@@ -1,0 +1,42 @@
+{
+  "id": "2026-12-09-10a6eb",
+  "topic": "Lima menit peregangan untuk pekerja kantoran",
+  "status": "shotlisted",
+  "updated_at": "2026-12-09T11:43:05+07:00",
+  "created_at": "2026-12-09T11:42:55+07:00",
+  "history": [
+    {
+      "at": "2026-12-09T11:43:02+07:00",
+      "status": "scripted",
+      "note": "provider teks: gemini"
+    },
+    {
+      "at": "2026-12-09T11:43:05+07:00",
+      "status": "shotlisted",
+      "note": "6 shot"
+    }
+  ],
+  "script": {
+    "title": "5 Menit Peregangan Anti Pegal di Kantor",
+    "hook": "Punggung kaku gara-gara duduk seharian? Yuk, gerak sebentar!",
+    "lines": [
+      "Pertama, putar bahu ke belakang sepuluh kali biar otot yang tegang jadi rileks.",
+      "Lanjut, miringkan kepala ke kanan dan kiri, tahan masing-masing sepuluh detik.",
+      "Angkat kedua tangan ke atas, satukan jari, lalu tarik tubuhmu setinggi mungkin.",
+      "Putar badan perlahan ke kanan dan kiri sambil tetap duduk untuk melemaskan pinggang.",
+      "Luruskan kaki ke depan, lalu tarik ujung jari kaki ke arahmu selama lima belas detik.",
+      "Terakhir, tarik napas dalam dan hembuskan pelan. Badan langsung terasa segar lagi!"
+    ],
+    "description": "Duduk terlalu lama di depan laptop sering bikin badan pegal dan fokus menurun. Luangkan lima menit untuk peregangan ringan ini agar tubuh tetap bugar selama bekerja.",
+    "hashtags": [
+      "#PereganganKantor",
+      "#TipsKesehatan",
+      "#KerjaSehat",
+      "#AntiPegal",
+      "#OlahragaRingan"
+    ],
+    "provider": "gemini",
+    "model": "gemini-4-hydrogen"
+  },
+  "shots": 6
+}
