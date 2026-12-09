@@ -1,0 +1,42 @@
+{
+  "id": "2026-12-09-297566",
+  "topic": "Cara merawat baterai ponsel agar tidak cepat rusak",
+  "status": "shotlisted",
+  "updated_at": "2026-12-09T11:50:49+07:00",
+  "created_at": "2026-12-09T11:50:40+07:00",
+  "history": [
+    {
+      "at": "2026-12-09T11:50:46+07:00",
+      "status": "scripted",
+      "note": "provider teks: gemini"
+    },
+    {
+      "at": "2026-12-09T11:50:49+07:00",
+      "status": "shotlisted",
+      "note": "6 shot"
+    }
+  ],
+  "script": {
+    "title": "Tips Rawat Baterai HP Biar Awet & Nggak Cepat Bocor",
+    "hook": "Baterai HP cepat drop? Mungkin kebiasaan sepele ini penyebabnya!",
+    "lines": [
+      "Pertama, hindari ngecas HP sampai seratus persen atau tunggu nol persen.",
+      "Idealnya, jaga daya baterai tetap di antara dua puluh sampai delapan puluh persen.",
+      "Kedua, jangan main game berat saat ponsel lagi dicas karena bikin panas berlebih.",
+      "Suhu panas adalah musuh utama yang bikin umur baterai cepat menurun drastis.",
+      "Ketiga, selalu pakai charger original atau adaptor resmi yang sesuai standar.",
+      "Yuk terapkan mulai sekarang biar baterai HP kamu awet dan nggak boros!"
+    ],
+    "description": "Baterai ponsel yang sehat bikin aktivitas harian jadi lebih nyaman tanpa takut lowbat. Yuk ikuti tiga langkah simpel ini biar baterai HP kamu makin awet tahan lama! #TipsHP #BateraiAwet #CaraMerawatHP #Teknologi #LifeHack",
+    "hashtags": [
+      "#TipsHP",
+      "#BateraiAwet",
+      "#CaraMerawatHP",
+      "#Teknologi",
+      "#LifeHack"
+    ],
+    "provider": "gemini",
+    "model": "gemini-4-hydrogen"
+  },
+  "shots": 6
+}
