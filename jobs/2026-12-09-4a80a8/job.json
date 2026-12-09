@@ -1,0 +1,42 @@
+{
+  "id": "2026-12-09-4a80a8",
+  "topic": "Cara cek hoaks sebelum membagikan ke grup keluarga",
+  "status": "shotlisted",
+  "updated_at": "2026-12-09T10:40:21+07:00",
+  "created_at": "2026-12-09T10:40:08+07:00",
+  "history": [
+    {
+      "at": "2026-12-09T10:40:18+07:00",
+      "status": "scripted",
+      "note": "provider teks: gemini"
+    },
+    {
+      "at": "2026-12-09T10:40:21+07:00",
+      "status": "shotlisted",
+      "note": "6 shot"
+    }
+  ],
+  "script": {
+    "title": "Cara Cek Hoaks Sebelum Share ke Grup Keluarga",
+    "hook": "Sering dapat berita heboh di grup keluarga? Jangan langsung diteruskan!",
+    "lines": [
+      "Pertama, cek dulu judulnya. Kalau terlalu provokatif atau heboh, wajib curiga!",
+      "Kedua, perhatikan sumber beritanya. Pastikan datang dari media resmi dan tepercaya.",
+      "Ketiga, cek tanggal kejadiannya. Sering kali berita lama diputar lagi biar ramai.",
+      "Keempat, cari info pembanding di Google atau situs cek fakta seperti TurnBackHoax.",
+      "Kelima, kalau isinya foto atau video, cek keasliannya pakai pencarian gambar.",
+      "Yuk lebih bijak sebelum klik forward, supaya grup keluarga tetap adem dan aman!"
+    ],
+    "description": "Jangan asal meneruskan pesan berantai di grup keluarga sebelum memastikan kebenarannya. Ikuti lima langkah mudah ini agar kita semua terhindar dari jebakan berita hoaks.",
+    "hashtags": [
+      "#AntiHoaks",
+      "#CekFakta",
+      "#LiterasiDigital",
+      "#GrupKeluarga",
+      "#TipsSosmed"
+    ],
+    "provider": "gemini",
+    "model": "gemini-4-hydrogen"
+  },
+  "shots": 6
+}
