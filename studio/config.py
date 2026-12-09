@@ -265,6 +265,11 @@ def output_formats() -> list[str]:
     return [x.strip() for x in raw.split(",") if x.strip()]
 
 
+def mock_enabled() -> bool:
+    """Klip uji hanya boleh jalan kalau MOCK=1 diset eksplisit."""
+    return env_bool("MOCK", False)
+
+
 def shot_seconds() -> float:
     try:
         return float(env("STUDIO_SHOT_SECONDS", "5"))

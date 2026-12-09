@@ -73,8 +73,15 @@ jobs:
           echo "job_id=$JOB_ID" >> "$GITHUB_OUTPUT"
           echo "format=$FORMAT" >> "$GITHUB_OUTPUT"
 
-      - name: Siapkan klip (mode mock bila clips/ kosong)
-        run: python -m studio mock-clips --count 6
+      - name: Cek klip asli
+        run: |
+          jumlah=$(find clips/inbox -maxdepth 1 -type f \( -name '*.mp4' -o -name '*.mov' \) ! -name 'mock_*' | wc -l)
+          echo "Klip asli di clips/inbox: $jumlah"
+          if [ "$jumlah" -eq 0 ]; then
+            echo "Berhenti: tidak ada klip asli. Render tidak memakai klip palsu." >&2
+            echo "Ambik klip Wan 2.2 dari Kaggle, taruh di clips/inbox, lalu jalankan lagi." >&2
+            exit 1
+          fi
 
       - name: Render video
         env:

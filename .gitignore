@@ -28,3 +28,8 @@ worker/.dev.vars
 # --- OS / editor ---
 Thumbs.db
 .DS_Store
+
+# Kredensial Kaggle (jangan pernah di-commit)
+kaggle/kaggle.json
+kaggle/push/wan22_klip_kaggle.ipynb
+out/kaggle/

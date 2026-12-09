@@ -17,9 +17,18 @@ VIDEO_EXT = {".mp4", ".mov", ".mkv", ".webm", ".m4v"}
 IMAGE_EXT = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif", ".avif", ".tif", ".tiff"}
 
 
+def is_mock(path: Path) -> bool:
+    return path.name.startswith("mock_")
+
+
 def list_clips() -> list[Path]:
+    """Hanya klip asli. Klip uji (mock_*.mp4) tidak pernah masuk sini."""
     folder = config.paths().clips
-    clips = [p for p in sorted(folder.iterdir()) if p.suffix.lower() in VIDEO_EXT]
+    clips = [
+        p
+        for p in sorted(folder.iterdir())
+        if p.suffix.lower() in VIDEO_EXT and not is_mock(p)
+    ]
     return clips
 
 
@@ -31,21 +40,35 @@ def check_not_image(path: Path) -> None:
 
 
 def resolve_clip(name: str) -> Path:
-    """Cari klip di clips/inbox, lalu di folder job."""
+    """Cari klip asli di clips/inbox, lalu di folder job."""
     candidate = Path(name)
     if candidate.is_absolute() and candidate.exists():
         check_not_image(candidate)
+        _guard_mock(candidate)
         return candidate
     for base in (config.paths().clips, config.paths().jobs / "clips"):
         path = base / name
         if path.exists():
             check_not_image(path)
+            _guard_mock(path)
             return path
-    raise StudioError(f"Klip tidak ditemukan: {name}. Taruh di folder clips/inbox.")
+    raise StudioError(f"Klip tidak ditemukan: {name}. Taruh klip asli di folder clips/inbox.")
+
+
+def _guard_mock(path: Path) -> None:
+    if is_mock(path) and not config.mock_enabled():
+        raise StudioError(
+            f"Klip {path.name} adalah klip uji palsu. Pipeline berhenti. "
+            "Pakai klip asli dari Kaggle, atau set MOCK=1 kalau ini memang uji alur."
+        )
 
 
 def mock_clips(count: int = 6, seconds: float = 5.0, force: bool = False) -> list[Path]:
-    """Buat klip uji bergerak 704x1280 (seperti keluaran Kaggle Wan 2.2)."""
+    """Buat klip uji bergerak 704x1280. Hanya boleh dengan MOCK=1."""
+    if not config.mock_enabled():
+        raise StudioError(
+            "Klip uji diblokir. Set MOCK=1 kalau memang mau klip palsu untuk uji alur."
+        )
     folder = config.paths().clips
     folder.mkdir(parents=True, exist_ok=True)
     made: list[Path] = []
@@ -94,7 +117,7 @@ def assign_shots(job: Job, lines: list[str], clips: list[Path] | None = None) ->
     clips = clips or list_clips()
     if not clips:
         raise StudioError(
-            "Tidak ada klip video di clips/inbox. Jalankan: python -m studio mock-clips"
+            "Tidak ada klip video di clips/inbox. Ambil klip asli Wan 2.2 dari Kaggle."
         )
     base_seconds = config.shot_seconds()
     shots: list[dict[str, Any]] = []

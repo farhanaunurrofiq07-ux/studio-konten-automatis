@@ -9,10 +9,20 @@ from .storage import Job, new_job, next_topic
 from .utils import LOG, StudioError, today
 
 
+MOCK_BLOCKED = (
+    "Tidak ada klip asli di clips/inbox. Pipeline berhenti supaya tidak membuat klip palsu. "
+    "Ambil klip Wan 2.2 dari Kaggle: kaggle kernels output farhanrofiq/wan22-klip -p out/kaggle "
+    "lalu python -m studio attach-job --job <id> --folder out/kaggle. "
+    "Untuk uji tanpa GPU, set MOCK=1 lebih dulu."
+)
+
+
 def build_shots(job: Job, lines: list[str]) -> list[dict[str, Any]]:
     clips = assets.list_clips()
     if not clips:
-        LOG.info("Folder clips/inbox kosong. Membuat klip uji (mode mock).")
+        if not config.mock_enabled():
+            raise StudioError(MOCK_BLOCKED)
+        LOG.warning("MOCK=1: memakai klip uji palsu, bukan klip asli.")
         clips = assets.mock_clips()
     shots = assets.assign_shots(job, lines, clips)
     job.write_shots(shots)
@@ -65,6 +75,9 @@ def daily_cycle(send_preview: bool = True) -> Job:
 
 def demo(topic: str = "Demo alur mock Studio Konten", clip_count: int = 6, force: bool = False) -> Job:
     """Alur penuh tanpa GPU: klip mock -> skrip -> narasi TTS -> 9:16 + 16:9."""
+    if not config.mock_enabled():
+        raise StudioError("Perintah demo memakai klip palsu. Set MOCK=1 lebih dulu.")
+    LOG.warning("MOCK=1: klip demo palsu, jangan dipakai untuk konten sungguhan.")
     assets.mock_clips(count=clip_count, force=force)
     job = new_job(f"{topic} {today()}")
     script = {

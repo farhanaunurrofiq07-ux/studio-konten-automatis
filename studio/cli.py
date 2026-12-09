@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import os
 import platform
+import shutil
 import sys
 from pathlib import Path
 
@@ -118,7 +119,7 @@ def cmd_init(args: argparse.Namespace) -> int:
             print("File .env dibuat dari .env.example. Isi kuncinya sendiri.")
     print(f"Struktur siap di {paths.root}")
     if not assets.list_clips():
-        print("Folder clips/inbox kosong. Jalankan: python -m studio mock-clips")
+        print("Folder clips/inbox belum berisi klip asli. Ambil dari Kaggle (lihat kaggle/README).")
     return 0
 
 
@@ -274,11 +275,23 @@ def cmd_attach_job(args: argparse.Namespace) -> int:
     if not source.exists():
         print(f"Folder tidak ada: {source}")
         return 2
-    clips = sorted(p for p in source.iterdir() if p.suffix.lower() in assets.VIDEO_EXT)
+    clips = sorted(
+        p
+        for p in source.iterdir()
+        if p.suffix.lower() in assets.VIDEO_EXT and not assets.is_mock(p)
+    )
     if not clips:
-        print(f"Tidak ada file video di {source}")
+        print(f"Tidak ada klip video asli di {source}")
         return 2
-    shots = assets.assign_shots(job, job.script.get("lines", []), clips)
+    inbox = config.paths().clips
+    inbox.mkdir(parents=True, exist_ok=True)
+    dipakai: list[Path] = []
+    for clip in clips:
+        target = inbox / clip.name
+        if not target.exists():
+            shutil.copy2(clip, target)
+        dipakai.append(target)
+    shots = assets.assign_shots(job, job.script.get("lines", []), dipakai)
     job.write_shots(shots)
     print(f"{len(shots)} shot memakai klip dari {source}")
     for shot in shots:
