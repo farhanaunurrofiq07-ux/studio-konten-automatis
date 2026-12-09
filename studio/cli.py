@@ -53,8 +53,15 @@ def cmd_plan(args: argparse.Namespace) -> int:
             ]
         )
         try:
-            notifier.Telegram().send_message(summary)
-            print("Ringkasan terkirim ke Telegram.")
+            hasil = notifier.Telegram().send_message(
+                summary, keyboard=notifier.approval_keyboard(job.id)
+            )
+            baris_tombol = (hasil.get("reply_markup") or {}).get("inline_keyboard") or []
+            print(
+                "Ringkasan terkirim ke Telegram. "
+                f"Tombol persetujuan: {len(baris_tombol)} baris, "
+                f"{sum(len(b) for b in baris_tombol)} tombol."
+            )
         except Exception as exc:
             print(f"Ringkasan gagal dikirim: {exc}")
     return 0
