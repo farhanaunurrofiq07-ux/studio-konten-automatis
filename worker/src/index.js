@@ -453,31 +453,89 @@ async function tanyaGemini(env, agent, teksUser, konteks = "") {
 
 // --- Pilih agent ----------------------------------------------------------
 
-function agentDariTeks(teks) {
+function normalAlias(s) {
+  return String(s || "")
+    .trim()
+    .toLowerCase()
+    .replace(/^@/, "")
+    .replace(/[:\s]+$/g, "");
+}
+
+async function bacaAlias(env) {
+  const bawaan = {
+    orchestrator: "Orchestrator",
+    orkestrator: "Orchestrator",
+    analis: "Analis",
+    penulis: "Penulis",
+    render: "Render",
+  };
+  if (!env.STATE) return bawaan;
+  try {
+    const raw = await env.STATE.get("grp:alias");
+    if (!raw) return bawaan;
+    const extra = JSON.parse(raw);
+    for (const [k, v] of Object.entries(extra || {})) {
+      const kata = normalAlias(k);
+      const nama = NAMA_AGENT.find((a) => a.toLowerCase() === String(v || "").toLowerCase());
+      if (kata && nama) bawaan[kata] = nama;
+    }
+  } catch {}
+  return bawaan;
+}
+
+async function simpanAlias(env, alias, agent) {
+  const kata = normalAlias(alias);
+  const nama = NAMA_AGENT.find((a) => a.toLowerCase() === String(agent || "").toLowerCase());
+  if (!kata || !nama) return { ok: false, error: "nama agent atau panggilan tidak valid" };
+  if (NAMA_AGENT.map((a) => a.toLowerCase()).includes(kata) && kata !== nama.toLowerCase()) {
+    // izinkan, tapi simpan saja; nama bawaan tetap ada karena bawaan dipakai dulu? tidak, extra override.
+  }
+  if (!/^[a-z0-9_-]{2,24}$/.test(kata)) {
+    return { ok: false, error: "panggilan harus 2-24 huruf/angka, tanpa spasi" };
+  }
+  let extra = {};
+  try {
+    extra = JSON.parse((await env.STATE.get("grp:alias")) || "{}") || {};
+  } catch {}
+  extra[kata] = nama;
+  await env.STATE.put("grp:alias", JSON.stringify(extra));
+  return { ok: true, alias: kata, agent: nama };
+}
+
+async function hapusAlias(env, alias) {
+  const kata = normalAlias(alias);
+  if (!kata) return { ok: false, error: "panggilan kosong" };
+  let extra = {};
+  try {
+    extra = JSON.parse((await env.STATE.get("grp:alias")) || "{}") || {};
+  } catch {}
+  if (!extra[kata]) return { ok: false, error: "panggilan tidak ditemukan" };
+  delete extra[kata];
+  await env.STATE.put("grp:alias", JSON.stringify(extra));
+  return { ok: true, alias: kata };
+}
+
+async function agentDariTeks(env, teks) {
   const asli = String(teks || "");
   const t = asli.toLowerCase().replace(/^@/, "");
-  const awalan = [
-    ["orchestrator", "Orchestrator"],
-    ["orkestrator", "Orchestrator"],
-    ["analis", "Analis"],
-    ["penulis", "Penulis"],
-    ["render", "Render"],
-  ];
-  for (const [kata, nama] of awalan) {
-    const reColon = new RegExp(`^${kata}\\s*:`);
-    const reWord = new RegExp(`^${kata}\\b`);
+  const alias = await bacaAlias(env);
+  // urutkan dari yang paling panjang supaya "penulis video" kalah oleh match spesifik bila ada
+  const daftar = Object.entries(alias).sort((a, b) => b[0].length - a[0].length);
+  for (const [kata, nama] of daftar) {
+    const reColon = new RegExp(`^${kata.replace(/[.*+?^${}()|[\\]\\\\]/g, "\\$&")}\\s*:`);
+    const reWord = new RegExp(`^${kata.replace(/[.*+?^${}()|[\\]\\\\]/g, "\\$&")}\\b`);
     if (reColon.test(t)) {
       const sisa = asli.replace(/^@/, "");
-      return { agent: nama, teks: sisa.slice(sisa.indexOf(":") + 1).trim() };
+      return { agent: nama, teks: sisa.slice(sisa.indexOf(":") + 1).trim(), eksplisit: true };
     }
     if (reWord.test(t)) {
-      return { agent: nama, teks: asli.replace(/^@/, "").trim() };
+      return { agent: nama, teks: asli.replace(/^@/, "").trim(), eksplisit: true };
     }
   }
-  if (/\b(topik apa|ide|riset|tren|viral|bagus minggu|penonton)\b/.test(t)) return { agent: "Analis", teks: asli };
-  if (/\b(naskah|skrip|script|caption|judul|tuliskan)\b/.test(t)) return { agent: "Penulis", teks: asli };
-  if (/\b(klip|render|video jadi|wan|kaggle)\b/.test(t)) return { agent: "Render", teks: asli };
-  return { agent: "Orchestrator", teks: asli };
+  if (/\b(topik apa|ide|riset|tren|viral|bagus minggu|penonton)\b/.test(t)) return { agent: "Analis", teks: asli, eksplisit: false };
+  if (/\b(naskah|skrip|script|caption|judul|tuliskan)\b/.test(t)) return { agent: "Penulis", teks: asli, eksplisit: false };
+  if (/\b(klip|render|video jadi|wan|kaggle)\b/.test(t)) return { agent: "Render", teks: asli, eksplisit: false };
+  return { agent: "Orchestrator", teks: asli, eksplisit: false };
 }
 
 async function agentDariTopic(env, threadId) {
@@ -857,6 +915,7 @@ const BANTUAN_GRUP = [
   "- Penulis: tulis naskah. Contoh: '@penulis buatkan naskah soal baterai ponsel'",
   "- Render: buat klip dan render. Contoh: '@render buat klip'",
   "Perintah lain: status, setuju, /perkenalan. Bisa pakai @nama atau nama:",
+  "Ganti nama panggilanmu sendiri: /alias riset = analis  (lihat: /panggilan, hapus: /hapusalias riset)",
 ].join("\n");
 
 /** Chat pribadi: perilaku lama persis, plus teks bebas dijawab agent. */
@@ -879,7 +938,7 @@ async function onMessage(env, message, chatId) {
     if (nyata) {
       await balasAgent(env, chatId, null, nyata.agent, nyata.teks, entri);
     } else {
-      const { agent, teks: t } = agentDariTeks(teks);
+      const { agent, teks: t } = await agentDariTeks(env, teks);
       const jawab = await tanyaGemini(env, agent, t);
       await balasAgent(
         env,
@@ -948,6 +1007,73 @@ async function onMessageGrup(env, message, chatId) {
     return;
   }
 
+  // --- Edit nama panggilan sendiri dari Telegram ---------------------------
+  // /alias analis = riset   /alias riset = capital
+  // /hapusalias riset
+  // /panggilan  = lihat daftar
+  const mAlias = teks.match(/^\/alias\s+(@?\S+)\s*=\s*(\S+)\s*$/i);
+  if (mAlias) {
+    const panggilan = normalAlias(mAlias[1]);
+    const agentBaru = mAlias[2];
+    const simpan = env.STATE
+      ? await simpanAlias(env, panggilan, agentBaru)
+      : { ok: false, error: "penyimpanan tidak aktif" };
+    const pesan = simpan.ok
+      ? `Panggilan @${simpan.alias} sekarang menuju ${simpan.agent}.\nContoh: '@${simpan.alias} halo'`
+      : `Gagal simpan panggilan: ${simpan.error}`;
+    await balasAgent(env, chatId, threadId, "Orchestrator", pesan, entri);
+    await catatLog(env, entri);
+    return;
+  }
+  if (/^\/alias\b/i.test(teks)) {
+    await balasAgent(
+      env,
+      chatId,
+      threadId,
+      "Orchestrator",
+      "Cara ganti panggilan: /alias <panggilan> = <agent>\nContoh: /alias riset = analis\nLihat daftar: /panggilan",
+      entri,
+    );
+    await catatLog(env, entri);
+    return;
+  }
+  const mHapus = teks.match(/^\/hapusalias\s+(@?\S+)\s*$/i);
+  if (mHapus) {
+    const hapus = env.STATE
+      ? await hapusAlias(env, mHapus[1])
+      : { ok: false, error: "penyimpanan tidak aktif" };
+    const pesan = hapus.ok
+      ? `Panggilan @${hapus.alias} dihapus.`
+      : `Tidak bisa hapus: ${hapus.error}`;
+    await balasAgent(env, chatId, threadId, "Orchestrator", pesan, entri);
+    await catatLog(env, entri);
+    return;
+  }
+  if (/^\/(panggilan|aliaslist|listalias)\b/i.test(teks)) {
+    const alias = await bacaAlias(env);
+    const bawaan = {
+      orchestrator: "Orchestrator",
+      orkestrator: "Orchestrator",
+      analis: "Analis",
+      penulis: "Penulis",
+      render: "Render",
+    };
+    let extra = {};
+    try {
+      extra = env.STATE ? JSON.parse((await env.STATE.get("grp:alias")) || "{}") || {} : {};
+    } catch {}
+    const baris = Object.entries(alias)
+      .sort()
+      .map(([kata, nama]) => {
+        const tag = extra[kata] ? " (kustom)" : bawaan[kata] ? " (bawaan)" : "";
+        return `@${kata} -> ${nama}${tag}`;
+      });
+    const teksDaftar = ["Nama panggilan agent:", ...baris].join("\n");
+    await balasAgent(env, chatId, threadId, "Orchestrator", teksDaftar, entri);
+    await catatLog(env, entri);
+    return;
+  }
+
   const nyata = await perintahNyata(env, teks, by);
   if (nyata) {
     await balasAgent(env, chatId, threadId, nyata.agent, nyata.teks, entri);
@@ -956,12 +1082,10 @@ async function onMessageGrup(env, message, chatId) {
   }
 
   // Urutan pilih agent: awalan teks > nama topic > tebakan kata kunci > Orchestrator.
-  const dariTeks = agentDariTeks(teks);
+  const dariTeks = await agentDariTeks(env, teks);
   let agent = dariTeks.agent;
   let isi = dariTeks.teks;
-  if (String(teks).toLowerCase().startsWith(`${agent.toLowerCase()}:`)) {
-    // awalan eksplisit sudah dibuang agentDariTeks
-  } else {
+  if (!dariTeks.eksplisit) {
     const dariTopic = await agentDariTopic(env, threadId);
     if (dariTopic) agent = dariTopic;
   }
