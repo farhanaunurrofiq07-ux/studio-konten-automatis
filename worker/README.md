@@ -159,3 +159,35 @@ curl -s -X POST http://127.0.0.1:8787/telegram \
   -H "X-Telegram-Bot-Api-Secret-Token: uji" -H "content-type: application/json" \
   -d '{"update_id":2,"message":{"chat":{"id":1},"text":"/help"}}'
 ```
+
+## Update: router agent grup (9 Des 2026)
+
+Worker sekarang punya dua alamat dalam satu file:
+
+| Alamat | Guna |
+|---|---|
+| `POST /telegram` | Chat pribadi Farhan. Perilaku lama tetap: tombol Setuju/Tunda/Tolak, `/status`, `/batal`, `/help`. Teks bebas juga dijawab agent. |
+| `POST /grup` | Grup Telegram bertopik (forum). Satu topic = satu agent: Orchestrator, Analis, Penulis, Render. Setiap balasan diawali nama agent. |
+| `GET /log?k=<TELEGRAM_SECRET>` | Baca-saja. Mengembalikan JSON log percakapan hari ini (KV key `log:<YYYY-MM-DD>`, maks 200 entri/hari). Tanpa kunci yang benar: 401. |
+
+Catatan penting: Telegram hanya memberi satu URL webhook per bot. URL aktif
+yang didaftarkan adalah `https://studio-konten-bot.farhanstudio.workers.dev/grup`
+dengan `allowed_updates: ["message","callback_query"]`. Update chat pribadi
+dan tombol Setuju ikut masuk lewat alamat ini dan dibedakan dari `chat.type`
+di dalam payload, jadi tombol tetap jalan tanpa laptop menyala.
+
+Perintah nyata dari grup atau chat pribadi (tanpa laptop):
+
+- `status` — 3 run produksi terakhir dari GitHub Actions + keputusan job terakhir.
+- `setuju [job_id]` — sama seperti tombol Setuju (`repository_dispatch` tipe `setuju`).
+- `buat klip [job_id]` — `repository_dispatch` tipe `buat-klip` (`produksi.yml` menerimanya).
+
+Teks bebas dijawab Gemini lewat secret worker `GEMINI_API_KEY` (dan urutan
+model `GEMINI_MODELS` bila diisi). Bila model penuh/kuota habis (429/403),
+worker pindah ke model berikutnya; bila semua habis, agent menjawab jujur
+"otak sedang penuh, coba lagi nanti". Di grup, hanya pesan dari pemilik
+(`TELEGRAM_CHAT_ID`) yang dilayani.
+
+Cara membuat grupnya ada di langkah terakhir laporan turn ini: buat grup,
+hidupkan Topics, buat topic Orchestrator/Analis/Penulis/Render, lalu
+tambahkan @Kuahcilok_bot sebagai admin.
