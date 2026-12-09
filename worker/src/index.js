@@ -1,36 +1,102 @@
 /**
- * Bot persetujuan Telegram untuk Studio Konten Otomatis.
+ * Bot Telegram Studio Konten Otomatis + router agent grup.
  *
- * Tugas worker ini hanya satu: menjadi telinga bot Telegram saat laptop mati.
- * Saat Farhan menekan tombol "Setuju", worker memanggil GitHub Actions
- * (repository_dispatch tipe `setuju`) supaya workflow produksi.yml berjalan.
+ * Dua alamat webhook, satu otak yang sama:
+ *   POST /telegram  chat pribadi Farhan. Perilaku lama tetap jalan:
+ *                   tombol Setuju/Tunda/Tolak dan /status /batal /help.
+ *   POST /grup      grup Telegram bertopik (forum). Satu topic = satu agent:
+ *                   Orchestrator, Analis, Penulis, Render. Telegram hanya
+ *                   punya SATU url webhook per bot, jadi alamat aktif yang
+ *                   didaftarkan adalah /grup; /telegram tetap diterima di
+ *                   worker yang sama bila webhook lama masih menunjuk ke sana.
  *
- * Rahasia yang dipakai (semua lewat `wrangler secret put`, bukan di file ini):
- *   TELEGRAM_BOT_TOKEN  token bot dari BotFather
- *   TELEGRAM_CHAT_ID    angka chat Farhan
- *   TELEGRAM_SECRET     nilai secret_token webhook (dicek di setiap request)
- *   GITHUB_TOKEN        fine-grained token repo ini, izin Actions read/write
- * KV:
- *   STATE   menyimpan status job: job_id, status, waktu, siapa yang menekan
+ * Setiap balasan di grup diawali nama agent, contoh "Analis: ...".
+ * Teks bebas dijawab Gemini (secret GEMINI_API_KEY) dengan fallback model
+ * berurutan; bila semua model habis/kuota penuh, agent menjawab jujur
+ * "otak sedang penuh, coba lagi nanti".
+ *
+ * Perintah nyata tanpa laptop:
+ *   status          -> 3 run produksi terakhir + keputusan job terakhir
+ *   setuju [job]    -> repository_dispatch tipe `setuju` (sama seperti tombol)
+ *   buat klip [job] -> repository_dispatch tipe `buat-klip` (produksi.yml)
+ *
+ * Rahasia worker (wrangler secret put, tidak pernah ada di file ini):
+ *   TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID, TELEGRAM_SECRET, GITHUB_TOKEN,
+ *   GEMINI_API_KEY
+ * KV STATE:
+ *   job:<job_id>        status job dari tombol / perintah
+ *   log:<YYYY-MM-DD>    log percakapan agent hari itu (maks 200 entri)
+ *   topic:<thread_id>   nama topic forum -> agent (dipelajari dari update)
  */
 
 const REPO = "farhanaunurrofiq07-ux/studio-konten-automatis";
 const DEFAULT_FORMAT = "both";
 const TZ = "Asia/Jakarta";
+const MAKS_LOG_HARIAN = 200;
+
+// Urutan fallback model Gemini. Bila GEMINI_MODELS diisi, urutan itu yang dipakai.
+const MODEL_GEMINI_DEFAULT = [
+  "gemini-4-carbon",
+  "gemini-4-neon",
+  "gemini-4-hydrogen",
+  "gemini-3.8-flash",
+  "gemini-3.5-flash-lite",
+  "gemini-2.0-flash",
+  "gemini-1.5-flash",
+];
+
+const AGENTS = {
+  Orchestrator: {
+    peran:
+      "kamu Orchestrator Studio Konten Otomatis. Kamu memecah perintah Farhan " +
+      "menjadi tugas kecil dan berurutan untuk agent lain: Analis (riset topik dan tren), " +
+      "Penulis (naskah dan caption), Render (klip, render video, kirim ke Telegram). " +
+      "Jawab singkat, bahasa Indonesia santai dan jelas. Tulis rencana sebagai langkah " +
+      "bernilai: 1) Analis: ... 2) Penulis: ... 3) Render: ... Sebut hanya langkah yang perlu.",
+  },
+  Analis: {
+    peran:
+      "kamu Analis Studio Konten Otomatis. Tugasmu riset: ide topik video pendek, tren, " +
+      "dan sudut pandang yang segar. Jawab singkat, bahasa Indonesia santai dan jelas, " +
+      "beri 3 sampai 5 ide konkret bila diminta ide.",
+  },
+  Penulis: {
+    peran:
+      "kamu Penulis Studio Konten Otomatis. Tugasmu naskah video pendek vertikal, judul, " +
+      "dan caption. Jawab singkat, bahasa Indonesia santai dan jelas. Narasi pendek, " +
+      "satu kalimat per baris bila diminta naskah.",
+  },
+  Render: {
+    peran:
+      "kamu Render Studio Konten Otomatis. Tugasmu klip video AI dan render. Kamu tahu " +
+      "klip asli dibuat Wan 2.2 di Kaggle (480x832, 24 fps), lalu dirender 9:16 dengan " +
+      "ffmpeg di GitHub Actions memakai secret KAGGLE_USERNAME dan KAGGLE_KEY. " +
+      "Jawab singkat dan praktis, bahasa Indonesia santai.",
+  },
+};
+const NAMA_AGENT = Object.keys(AGENTS);
 
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
-    if (url.pathname === "/telegram") {
+    const path = url.pathname.replace(/\/+$/, "") || "/";
+    if (path === "/telegram" || path === "/grup") {
       if (request.method !== "POST") {
         return json({ ok: false, error: "method not allowed" }, 405);
       }
-      return handleWebhook(request, env);
+      return handleWebhook(request, env, path === "/grup" ? "grup" : "pribadi");
     }
-    if (url.pathname === "/") {
-      return new Response("Bot Studio Konten aktif. Webhook ada di POST /telegram.\n", {
-        headers: { "content-type": "text/plain; charset=utf-8" },
-      });
+    if (path === "/log") {
+      if (request.method !== "GET") {
+        return json({ ok: false, error: "method not allowed" }, 405);
+      }
+      return handleLog(url, env);
+    }
+    if (path === "/") {
+      return new Response(
+        "Bot Studio Konten aktif. Webhook: POST /grup (grup) dan POST /telegram (pribadi). Log: GET /log?k=<secret>.\n",
+        { headers: { "content-type": "text/plain; charset=utf-8" } },
+      );
     }
     return json({ ok: false, error: "not found" }, 404);
   },
@@ -45,7 +111,6 @@ function json(data, status = 200) {
   });
 }
 
-/** Bandingkan dua string tanpa membocorkan panjang lewat waktu. */
 function safeEqual(a, b) {
   if (typeof a !== "string" || typeof b !== "string") return false;
   if (a.length !== b.length) return false;
@@ -59,6 +124,16 @@ function waktu(date = new Date()) {
     timeZone: TZ,
     dateStyle: "medium",
     timeStyle: "short",
+  }).format(date);
+}
+
+function hariJakarta(date = new Date()) {
+  // en-CA memberi YYYY-MM-DD.
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: TZ,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
   }).format(date);
 }
 
@@ -88,12 +163,32 @@ async function tg(env, method, payload) {
   return data;
 }
 
-function kirim(env, chatId, text) {
-  return tg(env, "sendMessage", {
+function kirim(env, chatId, text, threadId = null) {
+  const payload = {
     chat_id: chatId,
     text: potong(text),
     disable_web_page_preview: true,
-  });
+  };
+  if (threadId) payload.message_thread_id = threadId;
+  return tg(env, "sendMessage", payload);
+}
+
+/** Balasan agent: selalu diawali nama agent. Juga dicatat console.log untuk uji lokal. */
+async function balasAgent(env, chatId, threadId, agent, text, entriLog = null) {
+  const bersih = String(text || "").trim();
+  const nama = NAMA_AGENT.includes(agent) ? agent : "Orchestrator";
+  // Buang awalan nama agent dari Gemini bila dobel, lalu pasang satu kali.
+  const tanpaAwalan = bersih.replace(/^(Orchestrator|Analis|Penulis|Render)\s*:\s*/i, "");
+  const pesan = `${nama}: ${tanpaAwalan || "Siap."}`;
+  console.log("BALASAN_AGENT", pesan);
+  const hasil = await kirim(env, chatId, pesan, threadId);
+  if (entriLog) {
+    entriLog.agent = nama;
+    entriLog.text_out = pesan;
+    entriLog.telegram_ok = Boolean(hasil && hasil.ok);
+    entriLog.message_id = (hasil && hasil.result && hasil.result.message_id) || null;
+  }
+  return hasil;
 }
 
 function jawabTombol(env, callbackId, text) {
@@ -119,7 +214,6 @@ async function ubahPesan(env, chatId, messageId, text, caption = false) {
   }
   const result = await tg(env, method, payload);
   if (result.ok) return result;
-  // Pesan video memakai caption, pesan teks memakai text. Coba cara lain sekali.
   const other = caption ? "editMessageText" : "editMessageCaption";
   const alt = { chat_id: chatId, message_id: messageId, reply_markup: { inline_keyboard: [] } };
   if (caption) {
@@ -163,12 +257,11 @@ async function github(env, path, init = {}) {
   return { ok: true, status: res.status, data };
 }
 
-/** Picu workflow produksi.yml lewat repository_dispatch tipe `setuju`. */
-function picuProduksi(env, jobId) {
+function picuProduksi(env, jobId, tipe = "setuju") {
   return github(env, `/repos/${REPO}/dispatches`, {
     method: "POST",
     body: JSON.stringify({
-      event_type: "setuju",
+      event_type: tipe,
       client_payload: { job_id: jobId, format: DEFAULT_FORMAT },
     }),
   });
@@ -225,9 +318,230 @@ async function statusJob(env) {
   }
 }
 
+/** Simpan satu entri percakapan. Maks 200 entri per hari (Jakarta). */
+async function catatLog(env, entri) {
+  if (!env.STATE) return;
+  const hari = hariJakarta();
+  const key = `log:${hari}`;
+  try {
+    let daftar = [];
+    try {
+      daftar = (await env.STATE.get(key, "json")) || [];
+    } catch {
+      daftar = [];
+    }
+    if (!Array.isArray(daftar)) daftar = [];
+    daftar.push({
+      waktu: new Date().toISOString(),
+      ...entri,
+    });
+    if (daftar.length > MAKS_LOG_HARIAN) daftar = daftar.slice(-MAKS_LOG_HARIAN);
+    await env.STATE.put(key, JSON.stringify(daftar));
+  } catch (exc) {
+    console.log("Gagal menulis log KV:", String(exc));
+  }
+}
+
+async function bacaLog(env, hari) {
+  if (!env.STATE) return [];
+  const daftar = await env.STATE.get(`log:${hari}`, "json");
+  return Array.isArray(daftar) ? daftar : [];
+}
+
+/** GET /log?k=<TELEGRAM_SECRET>[&date=YYYY-MM-DD] — baca-saja, untuk halaman nanti. */
+async function handleLog(url, env) {
+  const k = url.searchParams.get("k") || "";
+  if (!env.TELEGRAM_SECRET || !safeEqual(k, env.TELEGRAM_SECRET)) {
+    return json({ ok: false, error: "unauthorized" }, 401);
+  }
+  const tanggal = url.searchParams.get("date") || hariJakarta();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(tanggal)) {
+    return json({ ok: false, error: "date harus YYYY-MM-DD" }, 400);
+  }
+  const log = await bacaLog(env, tanggal);
+  return json({ ok: true, date: tanggal, count: log.length, log });
+}
+
+// --- Otak agent: Gemini dengan fallback berurutan -------------------------
+
+function modelGemini(env) {
+  const dariEnv = String(env.GEMINI_MODELS || "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const daftar = dariEnv.length ? dariEnv : MODEL_GEMINI_DEFAULT.slice();
+  if (env.GEMINI_MODEL) {
+    const m = String(env.GEMINI_MODEL).trim();
+    if (m && !daftar.includes(m)) daftar.unshift(m);
+  }
+  return daftar;
+}
+
+/**
+ * Tanya Gemini. Coba model satu per satu; bila 429/403/404/5xx (kuota penuh
+ * atau model tidak ada), lanjut ke model berikutnya. Null bila semua gagal.
+ */
+async function tanyaGemini(env, agent, teksUser, konteks = "") {
+  if (!env.GEMINI_API_KEY) {
+    console.log("GEMINI_API_KEY belum dipasang sebagai secret worker");
+    return null;
+  }
+  const system = AGENTS[agent].peran;
+  const isi = konteks ? `${konteks}\n\nPesan Farhan: ${teksUser}` : teksUser;
+  for (const model of modelGemini(env)) {
+    try {
+      const url =
+        `https://generativelanguage.googleapis.com/v1beta/models/` +
+        `${encodeURIComponent(model)}:generateContent?key=${env.GEMINI_API_KEY}`;
+      const res = await fetch(url, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: system }] },
+          contents: [{ parts: [{ text: isi }] }],
+          generationConfig: { temperature: 0.7, maxOutputTokens: 900 },
+        }),
+      });
+      if (!res.ok) {
+        // 429 = kuota penuh, 403 = ditolak, 404 = model tidak ada: coba berikutnya.
+        console.log("Gemini gagal", model, res.status);
+        continue;
+      }
+      const data = await res.json();
+      const teks =
+        data &&
+        data.candidates &&
+        data.candidates[0] &&
+        data.candidates[0].content &&
+        data.candidates[0].content.parts &&
+        data.candidates[0].content.parts.map((p) => p.text || "").join("");
+      if (teks && teks.trim()) return teks.trim();
+      console.log("Gemini balasan kosong", model);
+    } catch (exc) {
+      console.log("Gemini error", model, String(exc));
+    }
+  }
+  return null;
+}
+
+// --- Pilih agent ----------------------------------------------------------
+
+function agentDariTeks(teks) {
+  const t = String(teks || "").toLowerCase();
+  const awalan = [
+    ["orchestrator", "Orchestrator"],
+    ["orkestrator", "Orchestrator"],
+    ["analis", "Analis"],
+    ["penulis", "Penulis"],
+    ["render", "Render"],
+  ];
+  for (const [kata, nama] of awalan) {
+    if (new RegExp(`^${kata}\\s*:`).test(t)) return { agent: nama, teks: String(teks).slice(String(teks).indexOf(":") + 1).trim() };
+    if (new RegExp(`^${kata}\\b`).test(t)) return { agent: nama, teks: String(teks).trim() };
+  }
+  if (/\b(topik apa|ide|riset|tren|viral|bagus minggu|penonton)\b/.test(t)) return { agent: "Analis", teks };
+  if (/\b(naskah|skrip|script|caption|judul|tuliskan)\b/.test(t)) return { agent: "Penulis", teks };
+  if (/\b(klip|render|video jadi|wan|kaggle)\b/.test(t)) return { agent: "Render", teks };
+  return { agent: "Orchestrator", teks };
+}
+
+async function agentDariTopic(env, threadId) {
+  if (!env.STATE || !threadId) return null;
+  try {
+    const nama = await env.STATE.get(`topic:${threadId}`);
+    if (nama && NAMA_AGENT.includes(nama)) return nama;
+  } catch {
+    // abaikan, jatuh ke tebakan dari teks
+  }
+  return null;
+}
+
+async function catatTopic(env, threadId, namaTopic) {
+  if (!env.STATE || !threadId) return;
+  const cocok = NAMA_AGENT.find((a) => a.toLowerCase() === String(namaTopic || "").trim().toLowerCase());
+  if (!cocok) return;
+  try {
+    await env.STATE.put(`topic:${threadId}`, cocok);
+  } catch (exc) {
+    console.log("Gagal mencatat topic:", String(exc));
+  }
+}
+
+// --- Perintah nyata (status / setuju / buat klip) -------------------------
+
+function cariJobId(teks, jobs) {
+  const m = String(teks || "").match(/\b\d{4}-\d{2}-\d{2}-[a-z0-9]+\b/i);
+  if (m) return m[0];
+  const menunggu = jobs.find((j) => j.status === "menunggu");
+  if (menunggu) return menunggu.job_id;
+  if (jobs.length) return jobs[0].job_id;
+  return null;
+}
+
+async function aksiStatus(env) {
+  const baris = ["Status Studio Konten Otomatis", ""];
+  const runs = await tigaRunTerakhir(env);
+  if (runs === null) {
+    baris.push("GitHub tidak bisa dibaca. Cek secret GITHUB_TOKEN di worker.");
+  } else if (runs.length === 0) {
+    baris.push("Belum ada run produksi.");
+  } else {
+    baris.push("3 run produksi terakhir:");
+    for (const run of runs) {
+      const hasil = run.conclusion || run.status;
+      baris.push(`- #${run.number} | ${hasil} | ${run.waktu}`);
+    }
+  }
+  const jobs = await statusJob(env);
+  if (jobs.length) {
+    baris.push("", "Keputusan terakhir:");
+    for (const job of jobs.slice(0, 5)) {
+      baris.push(`- ${job.job_id} | ${job.status} | ${job.oleh}`);
+    }
+  }
+  return baris.join("\n");
+}
+
+async function aksiKirimJob(env, teks, tipe, by) {
+  const jobs = await statusJob(env);
+  const jobId = cariJobId(teks, jobs);
+  if (!jobId) {
+    return (
+      `Belum ada job yang dikenal. Sebut job_id-nya, contoh: ` +
+      `"${tipe === "setuju" ? "setuju" : "buat klip"} 2026-12-09-abc123".`
+    );
+  }
+  const hasil = await picuProduksi(env, jobId, tipe);
+  if (hasil.ok) {
+    await simpanStatus(env, jobId, "diproses", by, `repository_dispatch ${tipe} dikirim`);
+    return (
+      `Siap. Job ${jobId} dikirim ke GitHub Actions (peristiwa ${tipe}, format both). ` +
+      "Render jalan di cloud, laptop boleh mati. Video dikirim bot setelah selesai."
+    );
+  }
+  await simpanStatus(env, jobId, "gagal_memicu", by, `GitHub: ${hasil.status} ${hasil.error}`);
+  return `Gagal memicu job ${jobId}. GitHub menjawab: ${hasil.status || "-"} ${hasil.error}. Cek secret GITHUB_TOKEN di worker.`;
+}
+
+/** Deteksi perintah nyata. Mengembalikan {agent, teks} atau null. */
+async function perintahNyata(env, teks, by) {
+  const t = String(teks || "").trim();
+  const rendah = t.toLowerCase();
+  if (/^\/?status\b/.test(rendah) || /\bstatus\b/.test(rendah)) {
+    return { agent: "Orchestrator", teks: await aksiStatus(env) };
+  }
+  if (/^\/?setuju\b/.test(rendah) || /^setuju\b/.test(rendah)) {
+    return { agent: "Render", teks: await aksiKirimJob(env, t, "setuju", by) };
+  }
+  if (/buat\s+klip/.test(rendah)) {
+    return { agent: "Render", teks: await aksiKirimJob(env, t, "buat-klip", by) };
+  }
+  return null;
+}
+
 // --- update dari Telegram -------------------------------------------------
 
-async function handleWebhook(request, env) {
+async function handleWebhook(request, env, jalur) {
   const secret = request.headers.get("X-Telegram-Bot-Api-Secret-Token") || "";
   if (!env.TELEGRAM_SECRET || !safeEqual(secret, env.TELEGRAM_SECRET)) {
     return json({ ok: false, error: "unauthorized" }, 401);
@@ -242,21 +556,55 @@ async function handleWebhook(request, env) {
 
   const callback = update.callback_query;
   const message = update.message || update.edited_message;
-  const chatId = String(env.TELEGRAM_CHAT_ID || "");
-  const dari = String(
-    (callback && callback.message && callback.message.chat && callback.message.chat.id) ||
-      (message && message.chat && message.chat.id) ||
-      "",
+  const pemilik = String(env.TELEGRAM_CHAT_ID || "");
+  const sumber = callback || message;
+  const chat = (sumber && sumber.message && sumber.message.chat) || (message && message.chat) || null;
+  const chatId = chat ? String(chat.id) : "";
+  const tipeChat = chat ? String(chat.type || "") : "";
+  const adalahGrup = tipeChat === "group" || tipeChat === "supergroup";
+  const threadId =
+    (message && (message.message_thread_id || null)) ||
+    (callback && callback.message && callback.message.message_thread_id) ||
+    null;
+  const pengirimId = String(
+    (callback && callback.from && callback.from.id) || (message && message.from && message.from.id) || "",
   );
 
-  if (chatId && dari !== chatId) {
-    console.log("Abaikan update dari chat lain");
-    return json({ ok: true, ignored: "chat lain" });
+  // Di grup, hanya pemilik (TELEGRAM_CHAT_ID) yang boleh memerintah bot.
+  // Di chat pribadi, perilaku lama: hanya chat pemilik yang dilayani.
+  if (pemilik) {
+    if (adalahGrup) {
+      if (pengirimId && pengirimId !== pemilik) {
+        console.log("Abaikan pesan grup dari bukan pemilik");
+        return json({ ok: true, ignored: "bukan pemilik" });
+      }
+    } else if (chatId && chatId !== pemilik) {
+      console.log("Abaikan update dari chat lain");
+      return json({ ok: true, ignored: "chat lain" });
+  }
   }
 
   try {
-    if (callback) await onCallback(env, callback, dari || chatId);
-    else if (message) await onMessage(env, message, dari || chatId);
+    // Pelajari nama topic forum bila Telegram mengirimnya.
+    if (message && message.forum_topic_created && message.forum_topic_created.name) {
+      await catatTopic(env, threadId, message.forum_topic_created.name);
+    } else if (message && message.reply_to_message && message.reply_to_message.forum_topic_created) {
+      await catatTopic(
+        env,
+        threadId,
+        message.reply_to_message.forum_topic_created.name,
+      );
+    }
+
+    if (callback) {
+      await onCallback(env, callback, chatId || pemilik);
+    } else if (message) {
+      if (adalahGrup || jalur === "grup") {
+        await onMessageGrup(env, message, chatId);
+      } else {
+        await onMessage(env, message, chatId || pemilik);
+      }
+    }
   } catch (exc) {
     console.log("Update gagal diproses:", String(exc));
   }
@@ -315,7 +663,6 @@ async function onCallback(env, callback, chatId) {
     return;
   }
 
-  // tunda dan tolak: tidak memicu GitHub, hanya catat dan ubah pesan.
   const status = aksi === "tunda" ? "ditunda" : "ditolak";
   const catatan =
     aksi === "tunda"
@@ -343,33 +690,54 @@ const BANTUAN = [
   "Tombol Setuju memicu render di GitHub Actions, jadi laptop boleh mati.",
 ].join("\n");
 
+const BANTUAN_GRUP = [
+  "Tulis saja dengan bahasa bebas di topic ini. Contoh:",
+  "analis: topik apa yang bagus minggu ini",
+  "penulis: buatkan naskah soal baterai ponsel",
+  "status - run terakhir di GitHub",
+  "setuju - jalankan render job terakhir",
+  "buat klip - picu produksi dari cloud",
+  "Awalan nama agent boleh ditulis, atau pakai topic ini apa adanya.",
+].join("\n");
+
+/** Chat pribadi: perilaku lama persis, plus teks bebas dijawab agent. */
 async function onMessage(env, message, chatId) {
   const teks = String(message.text || "").trim();
-  if (!teks.startsWith("/")) return;
+  if (!teks) return;
+  const by = (message.from && (message.from.username || message.from.first_name)) || "Farhan";
+  if (!teks.startsWith("/")) {
+    // Teks bebas di chat pribadi: jawab sebagai agent (tetap diawali nama agent).
+    const entri = {
+      jalur: "pribadi",
+      chat_id: chatId,
+      thread_id: null,
+      dari: by,
+      text_in: potong(teks, 500),
+      agent: "Orchestrator",
+      text_out: "",
+    };
+    const nyata = await perintahNyata(env, teks, by);
+    if (nyata) {
+      await balasAgent(env, chatId, null, nyata.agent, nyata.teks, entri);
+    } else {
+      const { agent, teks: t } = agentDariTeks(teks);
+      const jawab = await tanyaGemini(env, agent, t);
+      await balasAgent(
+        env,
+        chatId,
+        null,
+        agent,
+        jawab || "otak sedang penuh, coba lagi nanti",
+        entri,
+      );
+    }
+    await catatLog(env, entri);
+    return;
+  }
   const perintah = teks.split(/\s+/)[0].split("@")[0].toLowerCase();
 
   if (perintah === "/status") {
-    const baris = ["Status Studio Konten Otomatis", ""];
-    const runs = await tigaRunTerakhir(env);
-    if (runs === null) {
-      baris.push("GitHub tidak bisa dibaca. Cek secret GITHUB_TOKEN di worker.");
-    } else if (runs.length === 0) {
-      baris.push("Belum ada run produksi.");
-    } else {
-      baris.push("3 run produksi terakhir:");
-      for (const run of runs) {
-        const hasil = run.conclusion || run.status;
-        baris.push(`- #${run.number} | ${hasil} | ${run.waktu}`);
-      }
-    }
-    const jobs = await statusJob(env);
-    if (jobs.length) {
-      baris.push("", "Keputusan terakhir:");
-      for (const job of jobs.slice(0, 5)) {
-        baris.push(`- ${job.job_id} | ${job.status} | ${job.oleh}`);
-      }
-    }
-    await kirim(env, chatId, baris.join("\n"));
+    await kirim(env, chatId, await aksiStatus(env));
     return;
   }
 
@@ -391,4 +759,56 @@ async function onMessage(env, message, chatId) {
   }
 
   await kirim(env, chatId, "Perintah tidak dikenal. Kirim /help.");
+}
+
+/** Grup + Topics: router agent. Semua balasan diawali nama agent. */
+async function onMessageGrup(env, message, chatId) {
+  const teks = String(message.text || "").trim();
+  if (!teks) return;
+  const threadId = message.message_thread_id || null;
+  const by = (message.from && (message.from.username || message.from.first_name)) || "Farhan";
+  const entri = {
+    jalur: "grup",
+    chat_id: chatId,
+    thread_id: threadId,
+    dari: by,
+    text_in: potong(teks, 500),
+    agent: "Orchestrator",
+    text_out: "",
+  };
+
+  if (/^\/(help|start|bantu)\b/i.test(teks)) {
+    await balasAgent(env, chatId, threadId, "Orchestrator", BANTUAN_GRUP, entri);
+    await catatLog(env, entri);
+    return;
+  }
+
+  const nyata = await perintahNyata(env, teks, by);
+  if (nyata) {
+    await balasAgent(env, chatId, threadId, nyata.agent, nyata.teks, entri);
+    await catatLog(env, entri);
+    return;
+  }
+
+  // Urutan pilih agent: awalan teks > nama topic > tebakan kata kunci > Orchestrator.
+  const dariTeks = agentDariTeks(teks);
+  let agent = dariTeks.agent;
+  let isi = dariTeks.teks;
+  if (String(teks).toLowerCase().startsWith(`${agent.toLowerCase()}:`)) {
+    // awalan eksplisit sudah dibuang agentDariTeks
+  } else {
+    const dariTopic = await agentDariTopic(env, threadId);
+    if (dariTopic) agent = dariTopic;
+  }
+
+  const jawab = await tanyaGemini(env, agent, isi);
+  await balasAgent(
+    env,
+    chatId,
+    threadId,
+    agent,
+    jawab || "otak sedang penuh, coba lagi nanti",
+    entri,
+  );
+  await catatLog(env, entri);
 }

@@ -4,7 +4,7 @@ name: Produksi video
 # atau dijalankan manual dengan job_id.
 on:
   repository_dispatch:
-    types: [setuju]
+    types: [setuju, buat-klip]
   workflow_dispatch:
     inputs:
       job_id:
