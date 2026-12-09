@@ -916,6 +916,7 @@ const BANTUAN_GRUP = [
   "- Render: buat klip dan render. Contoh: '@render buat klip'",
   "Perintah lain: status, setuju, /perkenalan. Bisa pakai @nama atau nama:",
   "Ganti nama panggilanmu sendiri: /alias riset = analis  (lihat: /panggilan, hapus: /hapusalias riset)",
+  "Pasang agent ke topic ini: /pakai analis (atau Orchestrator/Penulis/Render)",
 ].join("\n");
 
 /** Chat pribadi: perilaku lama persis, plus teks bebas dijawab agent. */
@@ -1004,6 +1005,29 @@ async function onMessageGrup(env, message, chatId) {
   if (/^\/perkenalan\b/i.test(teks)) {
     // Tepat 4 pesan: satu per agent, ke topic masing-masing.
     await kirimPerkenalan(env, chatId, threadId, "perkenalan");
+    return;
+  }
+
+  // --- Pasang agent ke topic ini ------------------------------------------
+  // /pakai analis  (ketik di dalam topic yang mau dipakai Analis)
+  const mPakai = teks.match(/^\/pakai\s+(@?\S+)\s*$/i);
+  if (mPakai) {
+    const nama = NAMA_AGENT.find((a) => a.toLowerCase() === normalAlias(mPakai[1]));
+    if (!nama) {
+      await balasAgent(env, chatId, threadId, "Orchestrator", "Pilih agent: Orchestrator, Analis, Penulis, atau Render.\nContoh: /pakai analis", entri);
+      await catatLog(env, entri);
+      return;
+    }
+    if (threadId) await catatTopic(env, threadId, nama, chatId);
+    await balasAgent(env, chatId, threadId, nama, `Topic ini sekarang dipakai ${nama}.`, entri);
+    await catatLog(env, entri);
+    return;
+  }
+  if (/^\/pakai\b/i.test(teks)) {
+    const dariTopic = await agentDariTopic(env, threadId);
+    const info = dariTopic ? `Topic ini sekarang: ${dariTopic}.` : "Topic ini belum dipasang ke agent.";
+    await balasAgent(env, chatId, threadId, "Orchestrator", `${info}\nCara pasang: /pakai analis (atau Orchestrator/Penulis/Render)`, entri);
+    await catatLog(env, entri);
     return;
   }
 
