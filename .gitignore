@@ -1,0 +1,33 @@
+# Rahasia - jangan pernah commit
+.env
+.env.*
+!.env.example
+
+# Hasil kerja (besar, bisa dibuat ulang)
+output/
+jobs/
+logs/
+data/*.json
+tools/
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Media
+*.mp4
+*.mp3
+*.wav
+*.m4a
+*.ass
+
+# Klip Kaggle dan musik besar tidak ikut repo
+clips/inbox/*
+!clips/inbox/.gitkeep
+assets/music/*
+!assets/music/.gitkeep
+
+# OS
+Thumbs.db
+desktop.ini
+.DS_Store

@@ -1,0 +1,12 @@
+# Studio Konten Otomatis - dependensi Python (semua gratis)
+# Python 3.11+ (diuji di Python 3.15 Windows)
+
+# Narasi TTS gratis (Microsoft Edge voice, tanpa API key)
+edge-tts>=7.0.0
+
+# Menyediakan binari ffmpeg statis bila ffmpeg belum ada di PATH.
+# ffmpeg dipakai untuk: klip mock, potong/gabung klip, mixing audio, subtitle.
+imageio-ffmpeg>=0.5.1
+
+# Catatan: bot Telegram memakai pustaka standar (urllib), jadi tidak ada
+# dependensi python-telegram-bot. Tidak perlu API key tambahan.
