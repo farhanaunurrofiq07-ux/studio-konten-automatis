@@ -24,8 +24,7 @@ Isi rahasia ini sendiri. Jangan kirim lewat chat.
 
 Lewat halaman web:
 
-1. Buka <https://github.com/faranaunurrofiq07-ux/studio-konten-automatis/settings/secrets/actions>
-   (ganti bila username berbeda: `farhanaunurrofiq07-ux`).
+1. Buka <https://github.com/farhanaunurrofiq07-ux/studio-konten-automatis/settings/secrets/actions>.
 2. Klik **New repository secret**.
 3. Isi **Name** persis seperti tabel di atas, lalu **Secret**.
 4. Klik **Add secret**. Ulangi untuk sembilan rahasia.
