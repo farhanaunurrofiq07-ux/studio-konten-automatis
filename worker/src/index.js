@@ -87,19 +87,19 @@ const NAMA_AGENT = Object.keys(AGENTS);
 const INTRO = {
   Orchestrator: {
     singkat: "Aku pecah perintahmu jadi tugas kecil untuk agent lain.",
-    contoh: "orchestrator: buatkan episode besok",
+    contoh: "@orchestrator buatkan episode besok",
   },
   Analis: {
     singkat: "Aku cari ide topik yang bagus dan lagi ramai.",
-    contoh: "analis: topik apa yang bagus minggu ini",
+    contoh: "@analis topik apa yang bagus minggu ini",
   },
   Penulis: {
     singkat: "Aku tulis naskah video pendek dan caption-nya.",
-    contoh: "penulis: buatkan naskah soal baterai ponsel",
+    contoh: "@penulis buatkan naskah soal baterai ponsel",
   },
   Render: {
     singkat: "Aku buat klip dan jalankan render video dari cloud.",
-    contoh: "render: buat klip untuk job terakhir",
+    contoh: "@render buat klip untuk job terakhir",
   },
 };
 
@@ -454,7 +454,8 @@ async function tanyaGemini(env, agent, teksUser, konteks = "") {
 // --- Pilih agent ----------------------------------------------------------
 
 function agentDariTeks(teks) {
-  const t = String(teks || "").toLowerCase();
+  const asli = String(teks || "");
+  const t = asli.toLowerCase().replace(/^@/, "");
   const awalan = [
     ["orchestrator", "Orchestrator"],
     ["orkestrator", "Orchestrator"],
@@ -463,13 +464,20 @@ function agentDariTeks(teks) {
     ["render", "Render"],
   ];
   for (const [kata, nama] of awalan) {
-    if (new RegExp(`^${kata}\\s*:`).test(t)) return { agent: nama, teks: String(teks).slice(String(teks).indexOf(":") + 1).trim() };
-    if (new RegExp(`^${kata}\\b`).test(t)) return { agent: nama, teks: String(teks).trim() };
+    const reColon = new RegExp(`^${kata}\\s*:`);
+    const reWord = new RegExp(`^${kata}\\b`);
+    if (reColon.test(t)) {
+      const sisa = asli.replace(/^@/, "");
+      return { agent: nama, teks: sisa.slice(sisa.indexOf(":") + 1).trim() };
+    }
+    if (reWord.test(t)) {
+      return { agent: nama, teks: asli.replace(/^@/, "").trim() };
+    }
   }
-  if (/\b(topik apa|ide|riset|tren|viral|bagus minggu|penonton)\b/.test(t)) return { agent: "Analis", teks };
-  if (/\b(naskah|skrip|script|caption|judul|tuliskan)\b/.test(t)) return { agent: "Penulis", teks };
-  if (/\b(klip|render|video jadi|wan|kaggle)\b/.test(t)) return { agent: "Render", teks };
-  return { agent: "Orchestrator", teks };
+  if (/\b(topik apa|ide|riset|tren|viral|bagus minggu|penonton)\b/.test(t)) return { agent: "Analis", teks: asli };
+  if (/\b(naskah|skrip|script|caption|judul|tuliskan)\b/.test(t)) return { agent: "Penulis", teks: asli };
+  if (/\b(klip|render|video jadi|wan|kaggle)\b/.test(t)) return { agent: "Render", teks: asli };
+  return { agent: "Orchestrator", teks: asli };
 }
 
 async function agentDariTopic(env, threadId) {
@@ -844,11 +852,11 @@ const BANTUAN = [
 
 const BANTUAN_GRUP = [
   "Agent di grup ini:",
-  "- Orchestrator: pecah perintah jadi tugas. Contoh: 'orchestrator: buatkan episode besok'",
-  "- Analis: cari ide topik. Contoh: 'analis: topik apa yang bagus minggu ini'",
-  "- Penulis: tulis naskah. Contoh: 'penulis: buatkan naskah soal baterai ponsel'",
-  "- Render: buat klip dan render. Contoh: 'buat klip'",
-  "Perintah lain: status, setuju, /perkenalan. Tulis bebas juga boleh.",
+  "- Orchestrator: pecah perintah jadi tugas. Contoh: '@orchestrator buatkan episode besok'",
+  "- Analis: cari ide topik. Contoh: '@analis topik apa yang bagus minggu ini'",
+  "- Penulis: tulis naskah. Contoh: '@penulis buatkan naskah soal baterai ponsel'",
+  "- Render: buat klip dan render. Contoh: '@render buat klip'",
+  "Perintah lain: status, setuju, /perkenalan. Bisa pakai @nama atau nama:",
 ].join("\n");
 
 /** Chat pribadi: perilaku lama persis, plus teks bebas dijawab agent. */
