@@ -27,6 +27,12 @@
  *   job:<job_id>        status job dari tombol / perintah
  *   log:<YYYY-MM-DD>    log percakapan agent hari itu (maks 200 entri)
  *   topic:<thread_id>   nama topic forum -> agent (dipelajari dari update)
+ *   grp:<chat>:topic:<agent>  thread_id topic tiap agent di grup itu
+ *   grp:bootstrap:<chat>      tanda perkenalan otomatis sudah jalan sekali
+ *
+ * /perkenalan di grup: tiap agent memperkenalkan diri di topic miliknya
+ * (dibuat otak Gemini, maks 3 baris). Otomatis sekali saat bot pertama
+ * masuk grup (pesan new_chat_members), disimpan di grp:bootstrap.
  */
 
 const REPO = "farhanaunurrofiq07-ux/studio-konten-automatis";
@@ -75,6 +81,27 @@ const AGENTS = {
   },
 };
 const NAMA_AGENT = Object.keys(AGENTS);
+
+// Cadangan perkenalan bila otak penuh. Teks utama selalu dari Gemini;
+// ini hanya dipakai bila semua model gagal, supaya grup tidak bisu.
+const INTRO = {
+  Orchestrator: {
+    singkat: "Aku pecah perintahmu jadi tugas kecil untuk agent lain.",
+    contoh: "orchestrator: buatkan episode besok",
+  },
+  Analis: {
+    singkat: "Aku cari ide topik yang bagus dan lagi ramai.",
+    contoh: "analis: topik apa yang bagus minggu ini",
+  },
+  Penulis: {
+    singkat: "Aku tulis naskah video pendek dan caption-nya.",
+    contoh: "penulis: buatkan naskah soal baterai ponsel",
+  },
+  Render: {
+    singkat: "Aku buat klip dan jalankan render video dari cloud.",
+    contoh: "render: buat klip untuk job terakhir",
+  },
+};
 
 export default {
   async fetch(request, env) {
@@ -456,15 +483,128 @@ async function agentDariTopic(env, threadId) {
   return null;
 }
 
-async function catatTopic(env, threadId, namaTopic) {
+async function catatTopic(env, threadId, namaTopic, chatId = null) {
   if (!env.STATE || !threadId) return;
   const cocok = NAMA_AGENT.find((a) => a.toLowerCase() === String(namaTopic || "").trim().toLowerCase());
   if (!cocok) return;
   try {
     await env.STATE.put(`topic:${threadId}`, cocok);
+    if (chatId) await env.STATE.put(`grp:${chatId}:topic:${cocok}`, String(threadId));
   } catch (exc) {
     console.log("Gagal mencatat topic:", String(exc));
   }
+}
+
+/** Thread id topic milik satu agent di satu grup, bila sudah tercatat. */
+async function threadAgent(env, chatId, agent) {
+  if (!env.STATE) return null;
+  try {
+    const v = await env.STATE.get(`grp:${chatId}:topic:${agent}`);
+    const n = parseInt(v, 10);
+    if (!Number.isNaN(n)) return n;
+  } catch {}
+  try {
+    const daftar = await env.STATE.list({ prefix: "topic:", limit: 100 });
+    for (const key of daftar.keys) {
+      const val = await env.STATE.get(key.name);
+      if (val === agent) {
+        const n = parseInt(key.name.slice("topic:".length), 10);
+        if (!Number.isNaN(n)) return n;
+      }
+    }
+  } catch {}
+  return null;
+}
+
+/**
+ * Teks perkenalan satu agent, ditulis Gemini. Wajib pendek: maks 3 baris.
+ * Bila otak penuh, pakai cadangan singkat dari INTRO.
+ */
+async function teksPerkenalan(env, agent) {
+  const prompt =
+    `Tulis perkenalan dirimu sebagai ${agent} di grup Telegram Studio Konten. ` +
+    "Paling banyak 3 baris, lebih baik 1 sampai 2 baris. Tanpa jargon, " +
+    "bahasa Indonesia santai seperti bicara ke teman. Isi wajib: sapaan " +
+    "dengan namamu, satu kalimat tugasmu, dan contoh cara memanggilmu. " +
+    `Bentuknya persis seperti ini: Halo, aku ${agent}. <satu kalimat tugas>. ` +
+    `Panggil aku: '${agent.toLowerCase()}: <contoh perintah nyata>'. ` +
+    "Tanpa judul, tanpa daftar, tanpa tanda pagar.";
+  const jawab = await tanyaGemini(env, agent, prompt);
+  let teks = jawab ? String(jawab).trim() : "";
+  if (teks) {
+    teks = teks
+      .replace(/^(Orchestrator|Analis|Penulis|Render)\s*:\s*/i, "")
+      .replace(/```[a-z]*|```/gi, "")
+      .trim();
+    const baris = teks.split(/\n+/).map((s) => s.trim()).filter(Boolean).slice(0, 3);
+    teks = baris.join("\n");
+    if (teks) return teks;
+  }
+  const f = INTRO[agent];
+  return `Halo, aku ${agent}. ${f.singkat} Panggil aku: '${f.contoh}'.`;
+}
+
+/** Kirim satu perkenalan per agent, masing-masing ke topic miliknya. */
+async function kirimPerkenalan(env, chatId, threadDefault, sumber = "perkenalan") {
+  const hasil = [];
+  for (const agent of NAMA_AGENT) {
+    const teks = await teksPerkenalan(env, agent);
+    const threadTujuan = (await threadAgent(env, chatId, agent)) || threadDefault || null;
+    const entri = {
+      jalur: "grup",
+      chat_id: chatId,
+      thread_id: threadTujuan,
+      dari: "bot",
+      text_in: sumber === "bootstrap" ? "/perkenalan (otomatis)" : "/perkenalan",
+      agent,
+      text_out: "",
+    };
+    const resp = await balasAgent(env, chatId, threadTujuan, agent, teks, entri);
+    entri.topik_tujuan = threadTujuan;
+    await catatLog(env, entri);
+    console.log("PERKENALAN", agent, "thread", threadTujuan, "ok", Boolean(resp && resp.ok));
+    hasil.push({
+      agent,
+      thread_id: threadTujuan,
+      ok: Boolean(resp && resp.ok),
+      message_id: (resp && resp.result && resp.result.message_id) || null,
+      text: entri.text_out,
+    });
+  }
+  return hasil;
+}
+
+/** Perkenalan otomatis sekali per grup, saat bot pertama masuk. */
+async function bootstrapGrup(env, chatId, threadId) {
+  if (!chatId) return null;
+  const key = `grp:bootstrap:${chatId}`;
+  if (env.STATE) {
+    try {
+      if (await env.STATE.get(key)) {
+        console.log("Perkenalan otomatis sudah pernah jalan untuk grup", chatId);
+        return null;
+      }
+    } catch {}
+  }
+  const hasil = await kirimPerkenalan(env, chatId, threadId, "bootstrap");
+  if (env.STATE) {
+    try {
+      await env.STATE.put(
+        key,
+        JSON.stringify({
+          waktu: new Date().toISOString(),
+          hasil: hasil.map((h) => ({
+            agent: h.agent,
+            thread_id: h.thread_id,
+            message_id: h.message_id,
+          })),
+        }),
+      );
+    } catch (exc) {
+      console.log("Gagal mencatat bootstrap grup:", String(exc));
+    }
+  }
+  return hasil;
 }
 
 // --- Perintah nyata (status / setuju / buat klip) -------------------------
@@ -587,13 +727,25 @@ async function handleWebhook(request, env, jalur) {
   try {
     // Pelajari nama topic forum bila Telegram mengirimnya.
     if (message && message.forum_topic_created && message.forum_topic_created.name) {
-      await catatTopic(env, threadId, message.forum_topic_created.name);
+      await catatTopic(env, threadId, message.forum_topic_created.name, chatId);
     } else if (message && message.reply_to_message && message.reply_to_message.forum_topic_created) {
       await catatTopic(
         env,
         threadId,
         message.reply_to_message.forum_topic_created.name,
+        chatId,
       );
+    }
+
+    // Bot baru masuk grup: perkenalkan diri sekali, satu pesan per topic.
+    const anggotaBaru = (message && message.new_chat_members) || [];
+    const idBot = String(env.TELEGRAM_BOT_TOKEN || "").split(":")[0];
+    const botMasuk = anggotaBaru.some(
+      (m) => m && (m.is_bot || (idBot && String(m.id) === idBot)),
+    );
+    if (botMasuk && adalahGrup) {
+      await bootstrapGrup(env, chatId, threadId);
+      return json({ ok: true });
     }
 
     if (callback) {
@@ -691,13 +843,12 @@ const BANTUAN = [
 ].join("\n");
 
 const BANTUAN_GRUP = [
-  "Tulis saja dengan bahasa bebas di topic ini. Contoh:",
-  "analis: topik apa yang bagus minggu ini",
-  "penulis: buatkan naskah soal baterai ponsel",
-  "status - run terakhir di GitHub",
-  "setuju - jalankan render job terakhir",
-  "buat klip - picu produksi dari cloud",
-  "Awalan nama agent boleh ditulis, atau pakai topic ini apa adanya.",
+  "Agent di grup ini:",
+  "- Orchestrator: pecah perintah jadi tugas. Contoh: 'orchestrator: buatkan episode besok'",
+  "- Analis: cari ide topik. Contoh: 'analis: topik apa yang bagus minggu ini'",
+  "- Penulis: tulis naskah. Contoh: 'penulis: buatkan naskah soal baterai ponsel'",
+  "- Render: buat klip dan render. Contoh: 'buat klip'",
+  "Perintah lain: status, setuju, /perkenalan. Tulis bebas juga boleh.",
 ].join("\n");
 
 /** Chat pribadi: perilaku lama persis, plus teks bebas dijawab agent. */
@@ -780,6 +931,12 @@ async function onMessageGrup(env, message, chatId) {
   if (/^\/(help|start|bantu)\b/i.test(teks)) {
     await balasAgent(env, chatId, threadId, "Orchestrator", BANTUAN_GRUP, entri);
     await catatLog(env, entri);
+    return;
+  }
+
+  if (/^\/perkenalan\b/i.test(teks)) {
+    // Tepat 4 pesan: satu per agent, ke topic masing-masing.
+    await kirimPerkenalan(env, chatId, threadId, "perkenalan");
     return;
   }
 
