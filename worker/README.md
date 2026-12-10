@@ -224,6 +224,40 @@ Aturan khusus: Penulis dan Render wajib menulis satu scene = satu kalimat narasi
 + satu prompt visual yang cocok. Prompt visual bahasa Inggris untuk Wan 2.2 dan
 menyebut subjek, aksi, latar, cahaya, dan kamera. Minimal 3 scene.
 
+### Memori jangka panjang (10 Des 2026)
+
+Pola MEMORY.md + USER.md, disimpan di KV:
+
+| Kunci | Isi | Batas |
+|---|---|---|
+| `mem:<agent>:user` | catatan tentang Farhan untuk agent itu | 1200 karakter |
+| `mem:<agent>:work` | catatan kerja agent itu | 1200 karakter |
+| `mem:shared` | topik terpakai, gaya disukai/ditolak, keputusan penting | 1500 karakter |
+
+Ketiga memori dibaca setiap kali agent menjawab dan dimasukkan ke system prompt
+sebagai blok berlabel MEMORI. Blok itu tidak pernah dikirim ke pengguna.
+Bila memori penuh, baris paling lama dibuang dulu, jadi penyimpanan tidak pernah
+ditolak.
+
+Perintah grup:
+
+- `/ingat <teks>` — simpan ke `mem:<agent>:work` (agent topic itu).
+- `/ingat user <teks>` — simpan ke `mem:<agent>:user`.
+- `/memori <agent>` — tampilkan isi memori agent itu (maksimal 15 baris).
+- `/lupamemori <agent>` — hapus memori agent itu.
+
+Memori otomatis: setelah percakapan berisi keputusan (setuju, buat klip, job,
+topik, penolakan gaya), satu baris ringkas ditulis ke memori kerja. Batasnya
+satu tulisan per topic per 10 menit (KV `mem:auto:<chat>:<thread>`).
+
+Nilai video: setelah `studio deliver` mengirim video, bot mengirim pertanyaan
+dengan tombol **Bagus** dan **Kurang**. Worker menyimpan pilihan ke `mem:shared`
+(contoh: `video <job_id>, dinilai bagus`) dan menolak nilai kedua untuk job yang
+sama (KV `nilai:<job_id>`).
+
+Ringkasan harian: cron worker `30 16 * * *` (23:30 WIB) meringkas `log:<tanggal>`
+jadi 3 baris, menambahkannya ke `mem:shared`, lalu menghapus log lebih dari 7 hari.
+
 Cara membuat grupnya ada di langkah terakhir laporan turn ini: buat grup,
 hidupkan Topics, buat topic Orchestrator/Analis/Penulis/Render, lalu
 tambahkan @Kuahcilok_bot sebagai admin.

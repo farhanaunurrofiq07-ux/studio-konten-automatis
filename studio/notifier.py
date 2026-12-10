@@ -137,6 +137,16 @@ def approval_keyboard(job_id: str) -> list[list[dict[str, str]]]:
     ]
 
 
+def rating_keyboard(job_id: str) -> list[list[dict[str, str]]]:
+    """Tombol nilai sesudah video terkirim. Disimpan worker ke memori proyek."""
+    return [
+        [
+            {"text": "Bagus", "callback_data": f"nilai:bagus:{job_id}"},
+            {"text": "Kurang", "callback_data": f"nilai:kurang:{job_id}"},
+        ]
+    ]
+
+
 def render_preview_caption(job: Job) -> str:
     script = job.script
     outputs = job.outputs

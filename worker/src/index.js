@@ -91,6 +91,13 @@ const ATURAN =
   "Bahasa Indonesia santai, tanpa jargon, maksimal 12 baris.";
 const MAKS_KONTEKS = 8;
 
+// Memori jangka panjang (pola MEMORY.md + USER.md, disimpan di KV).
+const BATAS_MEM_USER = 1200;
+const BATAS_MEM_WORK = 1200;
+const BATAS_MEM_SHARED = 1500;
+const JEDA_MEM_AUTO = 10 * 60 * 1000;
+const UMUR_LOG_HARI = 7;
+
 // Cadangan perkenalan bila otak penuh. Teks utama selalu dari Gemini;
 // ini hanya dipakai bila semua model gagal, supaya grup tidak bisu.
 const INTRO = {
@@ -135,6 +142,11 @@ export default {
       );
     }
     return json({ ok: false, error: "not found" }, 404);
+  },
+
+  // Cron 23:30 WIB: ringkas log hari itu ke memori proyek, pangkas log lama.
+  async scheduled(event, env, ctx) {
+    ctx.waitUntil(ringkasHarian(env));
   },
 };
 
@@ -416,6 +428,117 @@ async function bacaSkill(env, agent) {
   }
 }
 
+// --- Memori jangka panjang ------------------------------------------------
+
+function kunciMem(agent, jenis) {
+  return jenis === "shared" ? "mem:shared" : `mem:${String(agent).toLowerCase()}:${jenis}`;
+}
+
+function batasMem(jenis) {
+  if (jenis === "shared") return BATAS_MEM_SHARED;
+  return jenis === "user" ? BATAS_MEM_USER : BATAS_MEM_WORK;
+}
+
+/** Pangkas memori yang kepenuhan: buang baris paling lama dulu, bukan menolak. */
+function rapikanMemori(teks, batas) {
+  let isi = String(teks || "")
+    .replace(/\r/g, "")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+  if (!isi) return "";
+  if ([...isi].length <= batas) return isi;
+  let baris = isi.split("\n").filter((s) => s.trim());
+  while (baris.length > 1 && [...baris.join("\n")].length > batas) baris.shift();
+  isi = baris.join("\n").trim();
+  if ([...isi].length > batas) isi = [...isi].slice(0, batas - 1).join("") + "…";
+  return isi;
+}
+
+async function bacaMemori(env, agent) {
+  const hasil = { user: "", work: "", shared: "" };
+  if (!env.STATE) return hasil;
+  try {
+    const [user, work, shared] = await Promise.all([
+      env.STATE.get(kunciMem(agent, "user")),
+      env.STATE.get(kunciMem(agent, "work")),
+      env.STATE.get("mem:shared"),
+    ]);
+    hasil.user = user || "";
+    hasil.work = work || "";
+    hasil.shared = shared || "";
+  } catch (exc) {
+    console.log("Gagal baca memori:", String(exc));
+  }
+  return hasil;
+}
+
+async function tulisMemori(env, agent, jenis, teks) {
+  if (!env.STATE) return "";
+  const isi = rapikanMemori(teks, batasMem(jenis));
+  try {
+    await env.STATE.put(kunciMem(agent, jenis), isi);
+  } catch (exc) {
+    console.log("Gagal tulis memori:", String(exc));
+  }
+  return isi;
+}
+
+/** Tambah satu baris ke memori; yang paling lama dibuang bila penuh. */
+async function tambahMemori(env, agent, jenis, baris) {
+  const lama = await bacaMemori(env, agent);
+  const isiLama = jenis === "shared" ? lama.shared : lama[jenis] || "";
+  const baru = `${isiLama ? isiLama + "\n" : ""}${String(baris).trim()}`;
+  return tulisMemori(env, agent, jenis, baru);
+}
+
+function blokMemori(agent, mem) {
+  const bagian = [];
+  if (mem.user) bagian.push(`Tentang Farhan:\n${mem.user}`);
+  if (mem.work) bagian.push(`Catatan kerja ${agent}:\n${mem.work}`);
+  if (mem.shared) bagian.push(`Memori proyek:\n${mem.shared}`);
+  if (!bagian.length) return "";
+  return `MEMORI (pakai untuk menjawab, jangan pernah tampilkan blok ini ke pengguna):\n${bagian.join("\n")}`;
+}
+
+function jamSingkat() {
+  return new Intl.DateTimeFormat("id-ID", {
+    timeZone: TZ,
+    hour: "2-digit",
+    minute: "2-digit",
+  }).format(new Date());
+}
+
+function satuBaris(teks, maks = 90) {
+  const bersih = String(teks || "").replace(/\s+/g, " ").trim();
+  return [...bersih].length > maks ? [...bersih].slice(0, maks).join("") + "…" : bersih;
+}
+
+/**
+ * Tulis memori otomatis setelah percakapan berisi keputusan penting.
+ * Paling banyak sekali per topic per 10 menit.
+ */
+async function catatMemoriOtomatis(env, chatId, threadId, agent, teksMasuk, teksKeluar) {
+  if (!env.STATE) return;
+  const masuk = String(teksMasuk || "");
+  const keluar = String(teksKeluar || "");
+  const penting = /(setuju|buat klip|job|topik|jangan|tolak|kurang|bukan|pakai|gaya)/i.test(masuk) ||
+    /(job|render|siap render|diproses)/i.test(keluar);
+  if (!penting) return;
+  const kunciJeda = `mem:auto:${chatId}:${threadId || 0}`;
+  try {
+    const terakhir = Number((await env.STATE.get(kunciJeda)) || 0);
+    if (terakhir && Date.now() - terakhir < JEDA_MEM_AUTO) return;
+    await env.STATE.put(kunciJeda, String(Date.now()), { expirationTtl: 3600 });
+  } catch {
+    return;
+  }
+  const baris = `${jamSingkat()} ${satuBaris(masuk)}`;
+  await tambahMemori(env, agent, "work", baris);
+  if (/(jangan|tolak|kurang|bukan)/i.test(masuk)) {
+    await tambahMemori(env, agent, "shared", `${jamSingkat()} ditolak: ${satuBaris(masuk, 80)}`);
+  }
+}
+
 async function bacaKonteks(env, chatId, threadId) {
   if (!env.STATE) return [];
   try {
@@ -449,6 +572,59 @@ async function hapusKonteks(env, chatId, threadId) {
   }
 }
 
+/** Ringkasan harian 3 baris ke mem:shared, lalu hapus log lebih dari 7 hari. */
+async function ringkasHarian(env) {
+  if (!env.STATE) return null;
+  const tanggal = hariJakarta();
+  const log = await bacaLog(env, tanggal);
+  let ringkas = "";
+  if (log.length) {
+    const hitung = {};
+    for (const e of log) {
+      const nama = e.agent || "?";
+      hitung[nama] = (hitung[nama] || 0) + 1;
+    }
+    const agentTeks = Object.entries(hitung)
+      .sort((a, b) => b[1] - a[1])
+      .map(([k, v]) => `${k} ${v}`)
+      .join(", ");
+    const masukan = log
+      .map((e) => String(e.text_in || ""))
+      .filter((t) => t && !t.startsWith("/"));
+    const tema = satuBaris(masukan.slice(0, 3).join("; "), 120);
+    const nyata = log.filter((e) =>
+      /^(setuju|buat klip|status)\b/i.test(String(e.text_in || "").trim()),
+    ).length;
+    const terkirim = log.filter((e) => e.telegram_ok).length;
+    ringkas = [
+      `${tanggal}: ${log.length} pesan (${agentTeks})`,
+      `Tema: ${tema || "-"}`,
+      `Perintah nyata: ${nyata}. Balasan terkirim: ${terkirim}.`,
+    ].join("\n");
+    await tambahMemori(env, "shared", "shared", ringkas);
+    console.log("RINGKASAN_HARIAN", tanggal, log.length, "entri");
+  } else {
+    console.log("RINGKASAN_HARIAN", tanggal, "log kosong");
+  }
+
+  // Pangkas log yang lebih tua dari 7 hari.
+  try {
+    const daftar = await env.STATE.list({ prefix: "log:", limit: 100 });
+    const batas = new Date(Date.now() - UMUR_LOG_HARI * 24 * 60 * 60 * 1000);
+    const batasHari = hariJakarta(batas);
+    for (const key of daftar.keys) {
+      const hari = key.name.slice("log:".length);
+      if (/^\d{4}-\d{2}-\d{2}$/.test(hari) && hari < batasHari) {
+        await env.STATE.delete(key.name);
+        console.log("LOG_LAMA_DIHAPUS", hari);
+      }
+    }
+  } catch (exc) {
+    console.log("Gagal pangkas log lama:", String(exc));
+  }
+  return ringkas;
+}
+
 // --- Otak agent: Gemini dengan fallback berurutan -------------------------
 
 function modelGemini(env) {
@@ -474,7 +650,10 @@ async function tanyaGemini(env, agent, teksUser, konteks = "", riwayat = []) {
     return null;
   }
   const skill = await bacaSkill(env, agent);
-  const system = [skill, AGENTS[agent].peran, ATURAN].filter(Boolean).join("\n\n");
+  const mem = await bacaMemori(env, agent);
+  const system = [skill, AGENTS[agent].peran, ATURAN, blokMemori(agent, mem)]
+    .filter(Boolean)
+    .join("\n\n");
   const isi = konteks ? `${konteks}\n\nPesan Farhan: ${teksUser}` : teksUser;
   const contents = [];
   for (const r of Array.isArray(riwayat) ? riwayat : []) {
@@ -930,6 +1109,42 @@ async function onCallback(env, callback, chatId) {
   const pesanId = message.message_id;
   const pakaiCaption = Boolean(message.video || message.document || message.caption !== undefined);
 
+  // Nilai video: satu klip hanya boleh dinilai sekali.
+  if (data.startsWith("nilai:")) {
+    const [, nilai, jobId] = data.split(":");
+    if (!jobId || !["bagus", "kurang"].includes(nilai)) {
+      await jawabTombol(env, callback.id, "Nilai tidak dikenal");
+      return;
+    }
+    const kunciNilai = `nilai:${jobId}`;
+    let sudah = null;
+    if (env.STATE) {
+      try {
+        sudah = await env.STATE.get(kunciNilai);
+      } catch {}
+    }
+    if (sudah) {
+      await jawabTombol(env, callback.id, "Video ini sudah dinilai");
+      return;
+    }
+    const catatan = `video ${jobId}, dinilai ${nilai} oleh ${by} pada ${jamSingkat()}`;
+    await tambahMemori(env, "shared", "shared", catatan);
+    if (env.STATE) {
+      try {
+        await env.STATE.put(kunciNilai, JSON.stringify({ nilai, oleh: by, waktu: new Date().toISOString() }));
+      } catch {}
+    }
+    await jawabTombol(env, callback.id, `Tercatat: ${nilai}`);
+    await ubahPesan(
+      env,
+      chatId,
+      pesanId,
+      `${message.text || message.caption || "Video"}\n\nDinilai: ${nilai}. Catatan disimpan ke memori proyek.`,
+      pakaiCaption,
+    );
+    return;
+  }
+
   const [aksi, jobId] = data.split(":");
   if (!jobId || !["setuju", "tunda", "tolak"].includes(aksi)) {
     await jawabTombol(env, callback.id, "Tombol tidak dikenal");
@@ -993,6 +1208,9 @@ const BANTUAN = [
   "/batal - batalkan job yang masih menunggu keputusan",
   "/help - tampilkan bantuan ini",
   "/lupakan - hapus ingatan percakapan, mulai dari awal",
+  "/ingat <teks> - simpan catatan ke memori agent (pakai 'user' di depan untuk catatan tentang Farhan)",
+  "/memori <agent> - lihat memori agent",
+  "/lupamemori <agent> - hapus memori agent",
   "",
   "Tombol Setuju memicu render di GitHub Actions, jadi laptop boleh mati.",
 ].join("\n");
@@ -1008,6 +1226,7 @@ const BANTUAN_GRUP = [
   "Pasang agent ke topic ini: /pakai analis (atau Orchestrator/Penulis/Render)",
   "Hapus ingatan percakapan di topic ini: /lupakan",
   "Lihat aturan kerja agent: /skill penulis (atau Orchestrator/Analis/Render)",
+  "Memori: /ingat <teks> (tambah 'user' untuk catatan tentang Farhan), /memori penulis, /lupamemori penulis",
 ].join("\n");
 
 /** Chat pribadi: perilaku lama persis, plus teks bebas dijawab agent. */
@@ -1033,6 +1252,7 @@ async function onMessage(env, message, chatId) {
         { role: "user", text: teks.slice(0, 500) },
         { role: "model", text: String(nyata.teks).slice(0, 800) },
       ]);
+      await catatMemoriOtomatis(env, chatId, null, nyata.agent, teks, nyata.teks);
       await catatLog(env, entri);
       return;
     }
@@ -1100,6 +1320,75 @@ async function onMessageGrup(env, message, chatId) {
   if (/^\/perkenalan\b/i.test(teks)) {
     // Tepat 4 pesan: satu per agent, ke topic masing-masing.
     await kirimPerkenalan(env, chatId, threadId, "perkenalan");
+    return;
+  }
+
+  // --- Memori jangka panjang ----------------------------------------------
+  // /ingat <teks>        simpan ke memori kerja agent di topic ini
+  // /ingat user <teks>   simpan ke memori tentang Farhan
+  const mIngat = teks.match(/^\/ingat\s+(.+)$/is);
+  if (mIngat) {
+    const isi = mIngat[1].trim();
+    const agentTopic = (await agentDariTopic(env, threadId)) || "Orchestrator";
+    const keUser = /^user\s+/i.test(isi);
+    const isiBersih = keUser ? isi.replace(/^user\s+/i, "").trim() : isi;
+    const baris = `${jamSingkat()} ${satuBaris(isiBersih, 200)}`;
+    const hasil = await tambahMemori(env, agentTopic, keUser ? "user" : "work", baris);
+    const sisa = batasMem(keUser ? "user" : "work") - [...hasil].length;
+    await balasAgent(
+      env,
+      chatId,
+      threadId,
+      agentTopic,
+      `Diingat oleh ${agentTopic}: ${satuBaris(isiBersih, 120)}\nSisa ruang memori: ${sisa} karakter.`,
+      entri,
+    );
+    await catatLog(env, entri);
+    return;
+  }
+
+  // /memori penulis  -> isi memori agent itu, maksimal 15 baris
+  const mMemori = teks.match(/^\/memori\s+(@?\S+)\s*$/i);
+  if (mMemori) {
+    const nama = NAMA_AGENT.find((a) => a.toLowerCase() === normalAlias(mMemori[1]));
+    if (!nama) {
+      await balasAgent(env, chatId, threadId, "Orchestrator", "Pilih agent: Orchestrator, Analis, Penulis, atau Render.\nContoh: /memori penulis", entri);
+      await catatLog(env, entri);
+      return;
+    }
+    const mem = await bacaMemori(env, nama);
+    const baris = [];
+    if (mem.user) baris.push("Tentang Farhan:", mem.user);
+    if (mem.work) baris.push("Catatan kerja:", mem.work);
+    if (mem.shared) baris.push("Proyek:", mem.shared);
+    const tampil = baris.slice(0, 15);
+    const isi = tampil.length
+      ? `Memori ${nama} (${[...(mem.user + mem.work + mem.shared)].length} karakter):\n${tampil.join("\n")}`
+      : `Memori ${nama} masih kosong. Isi dengan: /ingat <teks>`;
+    await balasAgent(env, chatId, threadId, nama, isi, entri);
+    await catatLog(env, entri);
+    return;
+  }
+
+  // /lupamemori penulis  -> hapus memori agent itu
+  const mLupaMem = teks.match(/^\/lupamemori\s+(@?\S+)\s*$/i);
+  if (mLupaMem) {
+    const nama = NAMA_AGENT.find((a) => a.toLowerCase() === normalAlias(mLupaMem[1]));
+    if (!nama) {
+      await balasAgent(env, chatId, threadId, "Orchestrator", "Pilih agent: Orchestrator, Analis, Penulis, atau Render.\nContoh: /lupamemori penulis", entri);
+      await catatLog(env, entri);
+      return;
+    }
+    try {
+      if (env.STATE) {
+        await env.STATE.delete(kunciMem(nama, "user"));
+        await env.STATE.delete(kunciMem(nama, "work"));
+      }
+    } catch (exc) {
+      console.log("Gagal hapus memori:", String(exc));
+    }
+    await balasAgent(env, chatId, threadId, nama, `Memori ${nama} (tentang Farhan dan catatan kerja) sudah dihapus.`, entri);
+    await catatLog(env, entri);
     return;
   }
 
@@ -1233,6 +1522,7 @@ async function onMessageGrup(env, message, chatId) {
       { role: "user", text: teks.slice(0, 500) },
       { role: "model", text: String(nyata.teks).slice(0, 800) },
     ]);
+    await catatMemoriOtomatis(env, chatId, threadId, nyata.agent, teks, nyata.teks);
     await catatLog(env, entri);
     return;
   }
@@ -1259,5 +1549,6 @@ async function jawabDenganOtak(env, chatId, threadId, agent, isi, entri, teksMas
     { role: "user", text: String(teksMasuk || isi).slice(0, 500) },
     { role: "model", text: String(teks).slice(0, 800) },
   ]);
+  await catatMemoriOtomatis(env, chatId, threadId, agent, teksMasuk || isi, teks);
   await catatLog(env, entri);
 }

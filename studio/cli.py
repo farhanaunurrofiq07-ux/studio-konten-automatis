@@ -104,6 +104,16 @@ def cmd_deliver(args: argparse.Namespace) -> int:
             link = artifact or "(tautan artifact tidak tersedia)"
             tg.send_message(f"{caption}\n\nVideo lebih dari 50 MB. Unduh di sini:\n{link}")
             print(f"{fmt}: terlalu besar ({size / 1_048_576:.1f} MB), kirim tautan artifact")
+    if len(job.outputs) - failed > 0:
+        try:
+            tg.send_message(
+                f"Video {job.id} sudah dikirim.\n"
+                "Bagaimana hasilnya? Satu klik membantuku belajar gaya yang kamu suka.",
+                keyboard=notifier.rating_keyboard(job.id),
+            )
+            print("Pertanyaan nilai terkirim.")
+        except Exception as exc:
+            print(f"Pertanyaan nilai gagal dikirim: {exc}")
     return 0 if failed == 0 else 2
 
 

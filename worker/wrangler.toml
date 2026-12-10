@@ -10,5 +10,9 @@ workers_dev = true
 binding = "STATE"
 id = "864055c2ec6b4c3eb2b27c088141e829"
 
+# Cron 23:30 WIB (16:30 UTC): ringkas log hari itu ke memori proyek.
+[triggers]
+crons = ["30 16 * * *"]
+
 [observability]
 enabled = true
