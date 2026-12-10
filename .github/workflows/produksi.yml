@@ -71,15 +71,19 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           PAYLOAD_JOB: ${{ github.event.client_payload.job_id }}
           PAYLOAD_FORMAT: ${{ github.event.client_payload.format }}
+          PAYLOAD_MODE: ${{ github.event.client_payload.mode }}
+          INPUT_MODE: ${{ inputs.mode }}
           INPUT_JOB: ${{ inputs.job_id }}
           INPUT_FORMAT: ${{ inputs.format }}
         run: |
           if [ "$EVENT_NAME" = "repository_dispatch" ]; then
             JOB_ID="$PAYLOAD_JOB"
             FORMAT="$PAYLOAD_FORMAT"
+            MODE="$PAYLOAD_MODE"
           else
             JOB_ID="$INPUT_JOB"
             FORMAT="$INPUT_FORMAT"
+            MODE="$INPUT_MODE"
           fi
           if [ -z "$JOB_ID" ]; then
             echo "job_id kosong. Isi input job_id atau client_payload.job_id." >&2
@@ -90,6 +94,7 @@ jobs:
           fi
           echo "job_id=$JOB_ID" >> "$GITHUB_OUTPUT"
           echo "format=$FORMAT" >> "$GITHUB_OUTPUT"
+          echo "mode=$MODE" >> "$GITHUB_OUTPUT"
 
       - name: Buat klip di Kaggle
         id: klip
@@ -100,7 +105,7 @@ jobs:
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           INPUT_SCENES: ${{ inputs.scenes }}
           INPUT_REUSE: ${{ inputs.reuse }}
-          INPUT_MODE: ${{ inputs.mode }}
+          INPUT_MODE: ${{ steps.param.outputs.mode }}
           JOB_ID: ${{ steps.param.outputs.job_id }}
         run: |
           set -euo pipefail

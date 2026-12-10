@@ -133,7 +133,8 @@ def approval_keyboard(job_id: str) -> list[list[dict[str, str]]]:
             {"text": "Setuju", "callback_data": f"setuju:{job_id}"},
             {"text": "Tunda", "callback_data": f"tunda:{job_id}"},
             {"text": "Tolak", "callback_data": f"tolak:{job_id}"},
-        ]
+        ],
+        [{"text": "Buat klip", "callback_data": f"buat-klip:{job_id}"}],
     ]
 
 

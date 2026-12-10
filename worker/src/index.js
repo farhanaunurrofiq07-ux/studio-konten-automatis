@@ -211,25 +211,33 @@ async function tg(env, method, payload) {
   return data;
 }
 
-function kirim(env, chatId, text, threadId = null) {
+function kirim(env, chatId, text, threadId = null, keyboard = null) {
   const payload = {
     chat_id: chatId,
     text: potong(text),
     disable_web_page_preview: true,
   };
   if (threadId) payload.message_thread_id = threadId;
+  if (keyboard) payload.reply_markup = { inline_keyboard: keyboard };
   return tg(env, "sendMessage", payload);
 }
 
+/** Tombol Setuju + Buat klip. Tanpa job_id hanya Buat klip (pakai job terakhir KV). */
+function tombolJob(jobId = "") {
+  const baris = [{ text: "Buat klip", callback_data: `buat-klip:${jobId || ""}` }];
+  if (jobId) baris.unshift({ text: "Setuju", callback_data: `setuju:${jobId}` });
+  return [baris];
+}
+
 /** Balasan agent: selalu diawali nama agent. Juga dicatat console.log untuk uji lokal. */
-async function balasAgent(env, chatId, threadId, agent, text, entriLog = null) {
+async function balasAgent(env, chatId, threadId, agent, text, entriLog = null, keyboard = null) {
   const bersih = String(text || "").trim();
   const nama = NAMA_AGENT.includes(agent) ? agent : "Orchestrator";
   // Buang awalan nama agent dari Gemini bila dobel, lalu pasang satu kali.
   const tanpaAwalan = bersih.replace(/^(Orchestrator|Analis|Penulis|Render)\s*:\s*/i, "");
   const pesan = `${nama}: ${tanpaAwalan || "Siap."}`;
   console.log("BALASAN_AGENT", pesan);
-  const hasil = await kirim(env, chatId, pesan, threadId);
+  const hasil = await kirim(env, chatId, pesan, threadId, keyboard);
   if (entriLog) {
     entriLog.agent = nama;
     entriLog.text_out = pesan;
@@ -305,13 +313,12 @@ async function github(env, path, init = {}) {
   return { ok: true, status: res.status, data };
 }
 
-function picuProduksi(env, jobId, tipe = "setuju") {
+function picuProduksi(env, jobId, tipe = "setuju", mode = "") {
+  const payload = { job_id: jobId, format: DEFAULT_FORMAT };
+  if (mode) payload.mode = mode;
   return github(env, `/repos/${REPO}/dispatches`, {
     method: "POST",
-    body: JSON.stringify({
-      event_type: tipe,
-      client_payload: { job_id: jobId, format: DEFAULT_FORMAT },
-    }),
+    body: JSON.stringify({ event_type: tipe, client_payload: payload }),
   });
 }
 
@@ -987,6 +994,37 @@ async function jobTerakhirRepo(env) {
   return nama.length ? nama[nama.length - 1] : null;
 }
 
+/** Job terakhir: dari KV dulu, lalu folder jobs/ di repo. */
+async function jobTerakhir(env) {
+  const jobs = await statusJob(env);
+  if (jobs.length) return jobs[0].job_id;
+  return jobTerakhirRepo(env);
+}
+
+async function jobAda(env, jobId) {
+  const res = await github(env, `/repos/${REPO}/contents/jobs/${jobId}/job.json`);
+  return Boolean(res.ok);
+}
+
+/** Buat klip: dispatch `buat-klip` dengan mode. Render tidak jalan sendiri. */
+async function aksiBuatKlip(env, jobId, mode, by) {
+  const job = jobId || (await jobTerakhir(env));
+  const cepat = mode === "kualitas" ? "kualitas" : "cepat";
+  if (!job) {
+    return "Belum ada rencana. Tunggu rencana pagi.";
+  }
+  if (!(await jobAda(env, job))) {
+    return `Job ${job} tidak ada. Cek /status atau tunggu rencana pagi.`;
+  }
+  const hasil = await picuProduksi(env, job, "buat-klip", cepat);
+  if (!hasil.ok) {
+    await simpanStatus(env, job, "gagal_memicu", by, `GitHub: ${hasil.status} ${hasil.error}`);
+    return `Gagal memicu klip ${job}. GitHub: ${hasil.status || "-"} ${hasil.error}. Cek secret GITHUB_TOKEN.`;
+  }
+  await simpanStatus(env, job, "klip_diproses", by, `repository_dispatch buat-klip mode ${cepat}`);
+  return `Render: mulai membuat klip, mode ${cepat}.\nJob: ${job}\nKlip dibuat di Kaggle, lalu video dirender. GPU baru dipakai sekali di sini.`;
+}
+
 async function aksiKirimJob(env, teks, tipe, by) {
   let jobs = await statusJob(env);
   if (!jobs.length) {
@@ -1000,11 +1038,13 @@ async function aksiKirimJob(env, teks, tipe, by) {
       `"${tipe === "setuju" ? "setuju" : "buat klip"} 2026-12-09-abc123".`
     );
   }
-  const hasil = await picuProduksi(env, jobId, tipe);
+  const mode = tipe === "buat-klip" ? "cepat" : "";
+  const hasil = await picuProduksi(env, jobId, tipe, mode);
   if (hasil.ok) {
     await simpanStatus(env, jobId, "diproses", by, `repository_dispatch ${tipe} dikirim`);
     return (
-      `Siap. Job ${jobId} dikirim ke GitHub Actions (peristiwa ${tipe}, format both). ` +
+      `Siap. Job ${jobId} dikirim ke GitHub Actions (peristiwa ${tipe}, format both` +
+      `${mode ? `, mode ${mode}` : ""}). ` +
       "Render jalan di cloud, laptop boleh mati. Video dikirim bot setelah selesai."
     );
   }
@@ -1024,6 +1064,13 @@ async function perintahNyata(env, teks, by) {
   }
   if (/buat\s+klip/.test(rendah)) {
     return { agent: "Render", teks: await aksiKirimJob(env, t, "buat-klip", by) };
+  }
+  const mKlip = t.match(/^\/klip(?:@\w+)?\s*(\S+)?\s*(kualitas|cepat)?\s*$/i);
+  if (mKlip) {
+    return {
+      agent: "Render",
+      teks: await aksiBuatKlip(env, mKlip[1] || "", mKlip[2] || "cepat", by),
+    };
   }
   return null;
 }
@@ -1064,7 +1111,7 @@ async function simpanRantai(env, chatId, threadId, state) {
 }
 
 /** Satu pesan langkah rantai: dikirim ke topic agent itu bila sudah dipetakan. */
-async function kirimLangkah(env, chatId, threadId, agent, isi, perintah, langkah) {
+async function kirimLangkah(env, chatId, threadId, agent, isi, perintah, langkah, keyboard = null) {
   // /stop bisa datang kapan saja: jangan kirim apa pun sesudahnya.
   const state = await bacaRantai(env, chatId, threadId);
   if (state && state.status === "stop") {
@@ -1082,7 +1129,7 @@ async function kirimLangkah(env, chatId, threadId, agent, isi, perintah, langkah
     langkah,
     text_out: "",
   };
-  await balasAgent(env, chatId, tujuan, agent, isi, entri);
+  await balasAgent(env, chatId, tujuan, agent, isi, entri, keyboard);
   await catatLog(env, entri);
   return tujuan;
 }
@@ -1176,7 +1223,10 @@ async function jalanRantai(env, chatId, threadId, perintah) {
       return;
     }
 
-    await kirimLangkah(env, chatId, threadId, agent, teks, perintah, langkah);
+    await kirimLangkah(
+      env, chatId, threadId, agent, teks, perintah, langkah,
+      langkah === "tutup" ? tombolJob("") : null,
+    );
 
     state = cek;
     state.selesai = [...(state.selesai || []), langkah];
@@ -1300,7 +1350,7 @@ async function handleWebhook(request, env, jalur, ctx) {
     }
 
     if (callback) {
-      await onCallback(env, callback, chatId || pemilik);
+      await onCallback(env, callback, chatId || pemilik, threadId);
     } else if (message) {
       if (adalahGrup) {
         await onMessageGrup(env, message, chatId, ctx);
@@ -1320,12 +1370,42 @@ const LABEL = {
   tolak: "Ditolak",
 };
 
-async function onCallback(env, callback, chatId) {
+async function onCallback(env, callback, chatId, threadId = null) {
   const data = String(callback.data || "");
   const by = (callback.from && (callback.from.username || callback.from.first_name)) || "Farhan";
   const message = callback.message || {};
   const pesanId = message.message_id;
   const pakaiCaption = Boolean(message.video || message.document || message.caption !== undefined);
+
+  // Tombol "Buat klip": dispatch buat-klip dengan mode, lalu balas singkat.
+  if (data.startsWith("buat-klip:")) {
+    const bagian = data.split(":");
+    const jobId = bagian[1] || "";
+    const mode = bagian[2] === "kualitas" ? "kualitas" : "cepat";
+    await jawabTombol(env, callback.id, `Mulai buat klip (${mode})`);
+    const pesan = await aksiBuatKlip(env, jobId, mode, by);
+    const singkat = pesan.startsWith("Render: mulai membuat klip")
+      ? `Render: mulai membuat klip, mode ${mode}.`
+      : pesan;
+    await kirim(env, chatId, singkat, threadId);
+    await ubahPesan(
+      env,
+      chatId,
+      pesanId,
+      `${message.text || message.caption || "Rencana"}\n\nBuat klip diminta: mode ${mode}.`,
+      pakaiCaption,
+    );
+    await catatLog(env, {
+      jalur: chatId === String(env.TELEGRAM_CHAT_ID) ? "pribadi" : "grup",
+      chat_id: chatId,
+      thread_id: threadId,
+      dari: by,
+      text_in: `tombol:buat-klip ${jobId || "(terakhir)"} ${mode}`,
+      agent: "Render",
+      text_out: singkat,
+    });
+    return;
+  }
 
   // Nilai video: satu klip hanya boleh dinilai sekali.
   if (data.startsWith("nilai:")) {
@@ -1445,6 +1525,7 @@ const BANTUAN_GRUP = [
   "Hapus ingatan percakapan di topic ini: /lupakan",
   "Lihat aturan kerja agent: /skill penulis (atau Orchestrator/Analis/Render)",
   "Memori: /ingat <teks> (tambah 'user' untuk catatan tentang Farhan), /memori penulis, /lupamemori penulis",
+  "Buat klip: tombol 'Buat klip' di rencana, atau /klip <job_id> (tambah 'kualitas' untuk mode lambat)",
   "Rantai agent jalan otomatis: tulis perintah tanpa awalan. Stop: /stop. Lanjut: lanjut",
 ].join("\n");
 

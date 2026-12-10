@@ -258,6 +258,26 @@ sama (KV `nilai:<job_id>`).
 Ringkasan harian: cron worker `30 16 * * *` (23:30 WIB) meringkas `log:<tanggal>`
 jadi 3 baris, menambahkannya ke `mem:shared`, lalu menghapus log lebih dari 7 hari.
 
+### Tombol Buat klip di Telegram (10 Des 2026)
+
+Pesan rencana harian (yang punya tombol Setuju) sekarang punya tombol kedua
+**Buat klip** dengan callback `buat-klip:<job_id>`. Pesan penutup rantai agent
+juga punya tombol Buat klip (job terakhir dari KV).
+
+Saat tombol ditekan, worker:
+
+1. menjawab callback supaya tombol tidak berputar;
+2. mengirim satu pesan `Render: mulai membuat klip, mode cepat`;
+3. mengirim `repository_dispatch` tipe `buat-klip` dengan `job_id` dan `mode`.
+
+Jalan lain: `/klip <job_id>` (mode cepat) atau `/klip <job_id> kualitas`.
+Tanpa job_id, worker memakai job terakhir dari KV. Bila tidak ada job:
+`Belum ada rencana. Tunggu rencana pagi.` Bila job_id tidak ada di repo:
+`Job <id> tidak ada. Cek /status atau tunggu rencana pagi.`
+
+Setuju tetap memakai jalur lama tanpa memaksa mode, jadi mode di `job.json`
+yang dipakai. Render baru jalan setelah tombol Setuju atau `buat klip`.
+
 ### Klip dibuat di cloud (10 Des 2026)
 
 `produksi.yml` sekarang membuat klip Wan 2.2 di Kaggle sebelum render, jadi
