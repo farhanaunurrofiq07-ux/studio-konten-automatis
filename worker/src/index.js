@@ -82,6 +82,17 @@ const AGENTS = {
 };
 const NAMA_AGENT = Object.keys(AGENTS);
 
+// Aturan tambahan untuk semua agent: baca riwayat dulu, jangan tanya ulang.
+const ATURAN =
+  "Aturan menjawab: baca riwayat percakapan sebelum menjawab. " +
+  "Jangan tanya ulang hal yang sudah dijawab Farhan. Jangan membalas dengan pertanyaan saja. " +
+  "Bila Farhan menyebut topik atau link, langsung kerjakan bagianmu. " +
+  "Bila Farhan minta video, beri hasil konkret: judul, 5 kalimat narasi pendek, dan 3 gambaran shot. " +
+  "Akhiri dengan satu baris: Kalau setuju, tulis: buat klip. " +
+  "Jangan mengaku sudah merender atau mengirim video bila belum ada perintah buat klip. " +
+  "Bahasa Indonesia santai, maksimal 10 baris.";
+const MAKS_KONTEKS = 8;
+
 // Cadangan perkenalan bila otak penuh. Teks utama selalu dari Gemini;
 // ini hanya dipakai bila semua model gagal, supaya grup tidak bisu.
 const INTRO = {
@@ -389,6 +400,47 @@ async function handleLog(url, env) {
   return json({ ok: true, date: tanggal, count: log.length, log });
 }
 
+// --- Ingatan percakapan ---------------------------------------------------
+// Satu percakapan = satu chat + satu topic. Disimpan di KV supaya agent ingat
+// jawaban Farhan dan tidak bertanya ulang.
+
+function kunciKonteks(chatId, threadId) {
+  return `ctx:${chatId}:${threadId || 0}`;
+}
+
+async function bacaKonteks(env, chatId, threadId) {
+  if (!env.STATE) return [];
+  try {
+    const isi = await env.STATE.get(kunciKonteks(chatId, threadId), "json");
+    return Array.isArray(isi) ? isi : [];
+  } catch {
+    return [];
+  }
+}
+
+async function simpanKonteks(env, chatId, threadId, tambahan) {
+  if (!env.STATE) return;
+  try {
+    const riwayat = await bacaKonteks(env, chatId, threadId);
+    riwayat.push(...tambahan);
+    const sisa = riwayat.slice(-MAKS_KONTEKS);
+    await env.STATE.put(kunciKonteks(chatId, threadId), JSON.stringify(sisa), {
+      expirationTtl: 7 * 24 * 60 * 60,
+    });
+  } catch (exc) {
+    console.log("Gagal simpan konteks:", String(exc));
+  }
+}
+
+async function hapusKonteks(env, chatId, threadId) {
+  if (!env.STATE) return;
+  try {
+    await env.STATE.delete(kunciKonteks(chatId, threadId));
+  } catch (exc) {
+    console.log("Gagal hapus konteks:", String(exc));
+  }
+}
+
 // --- Otak agent: Gemini dengan fallback berurutan -------------------------
 
 function modelGemini(env) {
@@ -408,13 +460,26 @@ function modelGemini(env) {
  * Tanya Gemini. Coba model satu per satu; bila 429/403/404/5xx (kuota penuh
  * atau model tidak ada), lanjut ke model berikutnya. Null bila semua gagal.
  */
-async function tanyaGemini(env, agent, teksUser, konteks = "") {
+async function tanyaGemini(env, agent, teksUser, konteks = "", riwayat = []) {
   if (!env.GEMINI_API_KEY) {
     console.log("GEMINI_API_KEY belum dipasang sebagai secret worker");
     return null;
   }
-  const system = AGENTS[agent].peran;
+  const system = `${AGENTS[agent].peran}\n\n${ATURAN}`;
   const isi = konteks ? `${konteks}\n\nPesan Farhan: ${teksUser}` : teksUser;
+  const contents = [];
+  for (const r of Array.isArray(riwayat) ? riwayat : []) {
+    const peran = r && r.role === "model" ? "model" : "user";
+    const teks = String((r && r.text) || "").slice(0, 800);
+    if (!teks) continue;
+    const akhir = contents[contents.length - 1];
+    if (akhir && akhir.role === peran) akhir.parts[0].text += `\n${teks}`;
+    else contents.push({ role: peran, parts: [{ text: teks }] });
+  }
+  if (contents.length && contents[0].role === "model") contents.unshift({ role: "user", parts: [{ text: "(lanjut)" }] });
+  const akhir = contents[contents.length - 1];
+  if (akhir && akhir.role === "user") akhir.parts[0].text += `\n${isi}`;
+  else contents.push({ role: "user", parts: [{ text: isi }] });
   for (const model of modelGemini(env)) {
     try {
       const url =
@@ -425,7 +490,7 @@ async function tanyaGemini(env, agent, teksUser, konteks = "") {
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           systemInstruction: { parts: [{ text: system }] },
-          contents: [{ parts: [{ text: isi }] }],
+          contents,
           generationConfig: { temperature: 0.7, maxOutputTokens: 900 },
         }),
       });
@@ -708,8 +773,22 @@ async function aksiStatus(env) {
   return baris.join("\n");
 }
 
+async function jobTerakhirRepo(env) {
+  const res = await github(env, `/repos/${REPO}/contents/jobs`);
+  if (!res.ok || !Array.isArray(res.data)) return null;
+  const nama = res.data
+    .filter((x) => x && x.type === "dir")
+    .map((x) => x.name)
+    .sort();
+  return nama.length ? nama[nama.length - 1] : null;
+}
+
 async function aksiKirimJob(env, teks, tipe, by) {
-  const jobs = await statusJob(env);
+  let jobs = await statusJob(env);
+  if (!jobs.length) {
+    const dariRepo = await jobTerakhirRepo(env);
+    if (dariRepo) jobs = [{ job_id: dariRepo, status: "rencana" }];
+  }
   const jobId = cariJobId(teks, jobs);
   if (!jobId) {
     return (
@@ -817,7 +896,7 @@ async function handleWebhook(request, env, jalur) {
     if (callback) {
       await onCallback(env, callback, chatId || pemilik);
     } else if (message) {
-      if (adalahGrup || jalur === "grup") {
+      if (adalahGrup) {
         await onMessageGrup(env, message, chatId);
       } else {
         await onMessage(env, message, chatId || pemilik);
@@ -904,6 +983,7 @@ const BANTUAN = [
   "/status - 3 run produksi terakhir dan status job",
   "/batal - batalkan job yang masih menunggu keputusan",
   "/help - tampilkan bantuan ini",
+  "/lupakan - hapus ingatan percakapan, mulai dari awal",
   "",
   "Tombol Setuju memicu render di GitHub Actions, jadi laptop boleh mati.",
 ].join("\n");
@@ -917,6 +997,7 @@ const BANTUAN_GRUP = [
   "Perintah lain: status, setuju, /perkenalan. Bisa pakai @nama atau nama:",
   "Ganti nama panggilanmu sendiri: /alias riset = analis  (lihat: /panggilan, hapus: /hapusalias riset)",
   "Pasang agent ke topic ini: /pakai analis (atau Orchestrator/Penulis/Render)",
+  "Hapus ingatan percakapan di topic ini: /lupakan",
 ].join("\n");
 
 /** Chat pribadi: perilaku lama persis, plus teks bebas dijawab agent. */
@@ -938,19 +1019,15 @@ async function onMessage(env, message, chatId) {
     const nyata = await perintahNyata(env, teks, by);
     if (nyata) {
       await balasAgent(env, chatId, null, nyata.agent, nyata.teks, entri);
-    } else {
-      const { agent, teks: t } = await agentDariTeks(env, teks);
-      const jawab = await tanyaGemini(env, agent, t);
-      await balasAgent(
-        env,
-        chatId,
-        null,
-        agent,
-        jawab || "otak sedang penuh, coba lagi nanti",
-        entri,
-      );
+      await simpanKonteks(env, chatId, null, [
+        { role: "user", text: teks.slice(0, 500) },
+        { role: "model", text: String(nyata.teks).slice(0, 800) },
+      ]);
+      await catatLog(env, entri);
+      return;
     }
-    await catatLog(env, entri);
+    const { agent, teks: t } = await agentDariTeks(env, teks);
+    await jawabDenganOtak(env, chatId, null, agent, t, entri, teks);
     return;
   }
   const perintah = teks.split(/\s+/)[0].split("@")[0].toLowerCase();
@@ -977,7 +1054,15 @@ async function onMessage(env, message, chatId) {
     return;
   }
 
-  await kirim(env, chatId, "Perintah tidak dikenal. Kirim /help.");
+  if (perintah === "/lupakan" || perintah === "/reset") {
+    await hapusKonteks(env, chatId, null);
+    await kirim(env, chatId, "Ingatan percakapan sudah dihapus. Mulai dari awal.");
+    return;
+  }
+
+  // Perintah lain (/pakai, /alias, /panggilan, /perkenalan) tetap dilayani
+  // lewat jalur grup, walau diketik di chat pribadi.
+  await onMessageGrup(env, message, chatId);
 }
 
 /** Grup + Topics: router agent. Semua balasan diawali nama agent. */
@@ -1098,9 +1183,20 @@ async function onMessageGrup(env, message, chatId) {
     return;
   }
 
+  if (/^\/(lupakan|reset)\b/i.test(teks)) {
+    await hapusKonteks(env, chatId, threadId);
+    await balasAgent(env, chatId, threadId, "Orchestrator", "Ingatan percakapan topic ini sudah dihapus. Mulai dari awal.", entri);
+    await catatLog(env, entri);
+    return;
+  }
+
   const nyata = await perintahNyata(env, teks, by);
   if (nyata) {
     await balasAgent(env, chatId, threadId, nyata.agent, nyata.teks, entri);
+    await simpanKonteks(env, chatId, threadId, [
+      { role: "user", text: teks.slice(0, 500) },
+      { role: "model", text: String(nyata.teks).slice(0, 800) },
+    ]);
     await catatLog(env, entri);
     return;
   }
@@ -1114,14 +1210,18 @@ async function onMessageGrup(env, message, chatId) {
     if (dariTopic) agent = dariTopic;
   }
 
-  const jawab = await tanyaGemini(env, agent, isi);
-  await balasAgent(
-    env,
-    chatId,
-    threadId,
-    agent,
-    jawab || "otak sedang penuh, coba lagi nanti",
-    entri,
-  );
+  await jawabDenganOtak(env, chatId, threadId, agent, isi, entri, teks);
+}
+
+/** Jawab dengan otak + riwayat percakapan, lalu simpan giliran ini. */
+async function jawabDenganOtak(env, chatId, threadId, agent, isi, entri, teksMasuk) {
+  const riwayat = await bacaKonteks(env, chatId, threadId);
+  const jawab = await tanyaGemini(env, agent, isi, "", riwayat);
+  const teks = jawab || "otak sedang penuh, coba lagi nanti";
+  await balasAgent(env, chatId, threadId, agent, teks, entri);
+  await simpanKonteks(env, chatId, threadId, [
+    { role: "user", text: String(teksMasuk || isi).slice(0, 500) },
+    { role: "model", text: String(teks).slice(0, 800) },
+  ]);
   await catatLog(env, entri);
 }

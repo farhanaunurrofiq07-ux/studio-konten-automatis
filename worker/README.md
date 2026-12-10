@@ -188,6 +188,21 @@ worker pindah ke model berikutnya; bila semua habis, agent menjawab jujur
 "otak sedang penuh, coba lagi nanti". Di grup, hanya pesan dari pemilik
 (`TELEGRAM_CHAT_ID`) yang dilayani.
 
+### Ingatan percakapan (10 Des 2026)
+
+Setiap percakapan (satu chat + satu topic) punya riwayat 8 giliran terakhir
+di KV key `ctx:<chat_id>:<thread_id|0>`, berlaku 7 hari. Riwayat itu ikut
+dikirim ke Gemini, jadi agent ingat jawaban Farhan dan tidak bertanya ulang.
+
+- `/lupakan` atau `/reset` — hapus riwayat percakapan di chat/topic itu.
+- Agent dilarang menjawab dengan pertanyaan saja. Bila Farhan menyebut topik,
+  agent langsung memberi hasil: judul, 5 kalimat narasi, 3 gambaran shot,
+  lalu baris penutup `Kalau setuju, tulis: buat klip`.
+- Pesan pribadi dan pesan grup sekarang dipilih dari `chat.type`, bukan dari
+  alamat webhook, supaya chat pribadi tidak diperlakukan sebagai grup.
+- Bila KV belum punya job, `setuju`/`buat klip` memakai job terbaru dari
+  folder `jobs/` di repo.
+
 Cara membuat grupnya ada di langkah terakhir laporan turn ini: buat grup,
 hidupkan Topics, buat topic Orchestrator/Analis/Penulis/Render, lalu
 tambahkan @Kuahcilok_bot sebagai admin.
