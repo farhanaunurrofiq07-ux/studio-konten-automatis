@@ -1,12 +1,13 @@
 """Pipeline: topik -> skrip -> shot list -> narasi -> render -> preview."""
 from __future__ import annotations
 
+import shutil
 from pathlib import Path
 from typing import Any
 
 from . import assets, config, notifier, renderer, textgen
 from .storage import Job, new_job, next_topic
-from .utils import LOG, StudioError, today
+from .utils import LOG, StudioError, media_duration, today
 
 
 MOCK_BLOCKED = (
@@ -35,9 +36,83 @@ def create_from_topic(topic: str, job_id: str | None = None) -> Job:
     LOG.info("Job baru: %s (%s)", job.id, topic)
     script = textgen.generate_script(topic)
     job.data["script"] = script
+    job.data["scenes"] = scenes_dari_script(script)
+    job.save()
     job.set_status("scripted", f"provider teks: {script.get('provider')}")
-    build_shots(job, script["lines"])
+    if assets.list_clips() or config.mock_enabled():
+        build_shots(job, script["lines"])
+    else:
+        LOG.warning(
+            "Klip asli belum ada. Shot list job %s dibuat setelah klip turun dari Kaggle.",
+            job.id,
+        )
     return job
+
+
+def scenes_dari_script(script: dict[str, Any]) -> list[dict[str, str]]:
+    """Scene (narasi + prompt visual) dari skrip, dengan cadangan dari lines."""
+    scenes = []
+    for item in script.get("scenes") or []:
+        if not isinstance(item, dict):
+            continue
+        narasi = str(item.get("narasi") or "").strip()
+        prompt = str(item.get("prompt") or "").strip()
+        if narasi:
+            scenes.append({"narasi": narasi, "prompt": prompt})
+    if scenes:
+        return scenes
+    return [{"narasi": str(line), "prompt": ""} for line in script.get("lines") or []]
+
+
+def scenes_for_job(job: Job, limit: int = 0) -> list[dict[str, str]]:
+    """Scene milik job. Job lama tanpa scenes memakai baris naskahnya."""
+    scenes = job.data.get("scenes") or scenes_dari_script(job.data.get("script") or {})
+    if limit and limit > 0:
+        scenes = scenes[:limit]
+    return scenes
+
+
+def attach_clips(job: Job, folder: Path, limit: int = 0) -> list[dict[str, Any]]:
+    """Pasangkan klip hasil Kaggle ke scene berurutan. Satu scene = satu klip."""
+    folder = Path(folder)
+    files = sorted(
+        (p for p in folder.rglob("*.mp4") if p.stat().st_size > 100_000),
+        key=lambda p: p.name,
+    )
+    scenes = scenes_for_job(job, limit)
+    if not scenes:
+        raise StudioError(f"Job {job.id} tidak punya scene. Isi job.json dulu.")
+    if not files:
+        raise StudioError(f"Tidak ada .mp4 lebih dari 100 KB di {folder}.")
+    if len(files) < len(scenes):
+        raise StudioError(
+            f"Klip kurang: butuh {len(scenes)} klip untuk {len(scenes)} scene, ada {len(files)}."
+        )
+    inbox = config.paths().clips
+    inbox.mkdir(parents=True, exist_ok=True)
+    shots: list[dict[str, Any]] = []
+    cursor = 0.0
+    for index, scene in enumerate(scenes):
+        clip = files[index]
+        try:
+            durasi = max(config.shot_seconds(), round(media_duration(clip), 2))
+        except StudioError:
+            durasi = config.shot_seconds()
+        shots.append(
+            {
+                "order": index + 1,
+                "clip": clip.name,
+                "start": round(cursor, 3),
+                "duration": durasi,
+                "line": scene["narasi"],
+            }
+        )
+        cursor += durasi
+        if not (inbox / clip.name).exists():
+            shutil.copy2(clip, inbox / clip.name)
+    job.write_shots(shots)
+    job.set_status("shotlisted", f"{len(shots)} scene, klip dari Kaggle")
+    return shots
 
 
 def render_job(job: Job, formats: list[str] | None = None, force: bool = False) -> dict[str, Path]:

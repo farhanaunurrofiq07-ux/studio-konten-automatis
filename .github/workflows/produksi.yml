@@ -20,6 +20,11 @@ on:
           - both
           - "9:16"
           - "16:9"
+      scenes:
+        description: "Batas jumlah scene untuk klip (0 = semua). Isi 1 untuk uji hemat kuota."
+        required: false
+        default: "0"
+        type: string
 
 permissions:
   contents: read
@@ -73,7 +78,91 @@ jobs:
           echo "job_id=$JOB_ID" >> "$GITHUB_OUTPUT"
           echo "format=$FORMAT" >> "$GITHUB_OUTPUT"
 
+      - name: Buat klip di Kaggle
+        id: klip
+        env:
+          KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
+          KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          INPUT_SCENES: ${{ inputs.scenes }}
+          JOB_ID: ${{ steps.param.outputs.job_id }}
+        run: |
+          set -euo pipefail
+          if [ -z "${KAGGLE_USERNAME:-}" ] || [ -z "${KAGGLE_KEY:-}" ]; then
+            echo "Secret KAGGLE_USERNAME atau KAGGLE_KEY kosong." >&2
+            exit 1
+          fi
+          pip install -q kaggle
+          mkdir -p ~/.kaggle
+          python - <<'PY'
+          import json, os
+          from pathlib import Path
+          target = Path.home() / ".kaggle" / "kaggle.json"
+          target.write_text(
+              json.dumps({"username": os.environ["KAGGLE_USERNAME"], "key": os.environ["KAGGLE_KEY"]}),
+              encoding="utf-8",
+          )
+          target.chmod(0o600)
+          print("kaggle.json siap, isi tidak dicetak")
+          PY
+
+          kabar() {
+            python -m studio kabar --teks "$1" || echo "kabar gagal, lanjut"
+          }
+
+          LIMIT="${INPUT_SCENES:-0}"
+          if ! [[ "$LIMIT" =~ ^[0-9]+$ ]]; then LIMIT=0; fi
+          python -m studio scenes --job "$JOB_ID" --limit "$LIMIT" > /tmp/scenes.json
+          python - <<'PY' > /tmp/scene_count.txt
+          import json
+          print(len(json.load(open('/tmp/scenes.json', encoding='utf-8'))))
+          PY
+          N=$(cat /tmp/scene_count.txt)
+          python kaggle/patch_notebook.py --scenes /tmp/scenes.json --out kaggle/push
+          kabar "Render: membuat klip scene 1 dari $N"
+
+          kaggle kernels push -p kaggle/push
+
+          DEADLINE=$(( $(date +%s) + 2400 ))
+          while :; do
+            OUT=$(kaggle kernels status farhanrofiq/wan22-klip 2>&1 || true)
+            echo "$OUT"
+            if echo "$OUT" | grep -qiE 'has status "complete"'; then
+              break
+            fi
+            if echo "$OUT" | grep -qiE 'quota|maximum'; then
+              kabar "Render: kuota GPU Kaggle habis minggu ini, coba Sabtu"
+              echo "skip_render=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            if echo "$OUT" | grep -qiE 'has status "(error|cancelled)"'; then
+              echo "Kernel Kaggle berhenti dengan error. Buka halaman kernel di Kaggle untuk log." >&2
+              exit 1
+            fi
+            if [ "$(date +%s)" -ge "$DEADLINE" ]; then
+              echo "Lewat batas 40 menit. Kernel Kaggle belum selesai." >&2
+              exit 1
+            fi
+            sleep 30
+          done
+
+          mkdir -p "clips/$JOB_ID"
+          kaggle kernels output farhanrofiq/wan22-klip -p "clips/$JOB_ID" 2>&1 || true
+          JUMLAH=$(find "clips/$JOB_ID" -name '*.mp4' -size +100k | wc -l)
+          echo "Klip lebih dari 100 KB: $JUMLAH"
+          if [ "$JUMLAH" -lt "$N" ]; then
+            echo "Klip kurang: butuh $N, ada $JUMLAH. Kaggle tidak mengirim output lengkap." >&2
+            exit 1
+          fi
+          for F in $(find "clips/$JOB_ID" -name '*.mp4' | sort | head -n "$N"); do
+            ffprobe -v error -select_streams v:0 -show_entries stream=codec_type,width,height -of csv=p=0 "$F"
+          done
+          python -m studio attach-clips --job "$JOB_ID" --folder "clips/$JOB_ID" --limit "$LIMIT"
+          kabar "Render: $JUMLAH klip selesai, siap render video."
+
       - name: Cek klip asli
+        if: steps.klip.outputs.skip_render != 'true'
         run: |
           jumlah=$(find clips/inbox -maxdepth 1 -type f \( -name '*.mp4' -o -name '*.mov' \) ! -name 'mock_*' | wc -l)
           echo "Klip asli di clips/inbox: $jumlah"
@@ -84,6 +173,7 @@ jobs:
           fi
 
       - name: Render video
+        if: steps.klip.outputs.skip_render != 'true'
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
@@ -93,6 +183,7 @@ jobs:
             --format "${{ steps.param.outputs.format }}"
 
       - name: Unggah hasil sebagai artifact
+        if: steps.klip.outputs.skip_render != 'true'
         id: upload
         uses: actions/upload-artifact@v4
         with:
@@ -102,6 +193,7 @@ jobs:
           retention-days: 14
 
       - name: Kirim ke Telegram
+        if: steps.klip.outputs.skip_render != 'true'
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
@@ -110,7 +202,7 @@ jobs:
           python -m studio deliver --job "${{ steps.param.outputs.job_id }}"
 
       - name: Lapor kegagalan ke Telegram
-        if: failure()
+        if: failure() && steps.klip.outputs.skip_render != 'true'
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}

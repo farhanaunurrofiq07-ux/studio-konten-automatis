@@ -32,10 +32,14 @@ USER_TEMPLATE = """Buat naskah video pendek vertikal tentang: {topic}
 
 Aturan:
 - 6 baris narasi, tiap baris maksimal 90 karakter, bahasa Indonesia santai dan jelas.
+- Setiap baris punya satu prompt visual bahasa Inggris yang COCOK dengan baris itu.
+- Prompt visual wajib menyebut subjek, aksi, latar, cahaya, dan kamera.
+- Prompt visual untuk model video Wan 2.2: satu subjek utama, gerak sederhana, tanpa teks di layar.
+- Dilarang membuat prompt yang tidak berhubungan dengan narasinya.
 - Judul maksimal 60 karakter.
 - Deskripsi 2 kalimat + 5 tagar.
 
-Balas JSON dengan kunci: title, hook, lines (array 6 string), description, hashtags (array string)."""
+Balas JSON dengan kunci: title, hook, lines (array 6 string), scenes (array 6 objek {narasi, prompt}), description, hashtags (array string)."""
 
 
 def _used(provider: str) -> int:
@@ -181,10 +185,21 @@ def _local(topic: str) -> dict[str, Any]:
         "Ketiga, mulai dari langkah kecil hari ini.",
         f"Simpan video ini supaya tidak lupa soal {topic}.",
     ]
+    scenes = [
+        {
+            "narasi": line,
+            "prompt": (
+                "A person in a bright Indonesian living room talking to the camera about "
+                f"{topic}, medium shot, soft window light, static camera, photorealistic"
+            ),
+        }
+        for line in lines
+    ]
     return {
         "title": title,
         "hook": lines[0],
         "lines": lines,
+        "scenes": scenes,
         "description": f"Ringkasan singkat tentang {topic}. Fakta dasar, langkah praktis, tanpa basa-basi.",
         "hashtags": ["#edukasi", "#fakta", "#indonesia", "#tips", "#shorts"],
         "provider": "local",
@@ -209,11 +224,23 @@ def _normalize(data: dict[str, Any], topic: str, provider: str) -> dict[str, Any
     if not lines:
         raise StudioError("Provider tidak mengirim baris narasi")
     lines = [line[:110] for line in lines[:8]]
+    scenes = []
+    for item in data.get("scenes") or []:
+        if not isinstance(item, dict):
+            continue
+        narasi = str(item.get("narasi") or item.get("line") or "").strip()
+        prompt = str(item.get("prompt") or "").strip()
+        if narasi and prompt:
+            scenes.append({"narasi": narasi[:200], "prompt": " ".join(prompt.split())[:400]})
+    if not scenes:
+        # Provider lama tidak mengirim scenes: pasangkan narasi dengan prompt kosong.
+        scenes = [{"narasi": line, "prompt": ""} for line in lines]
     hashtags = data.get("hashtags") or []
     result = {
+        "scenes": scenes,
         "title": str(data.get("title") or topic)[:80],
         "hook": str(data.get("hook") or lines[0])[:100],
-        "lines": lines,
+        "lines": [scene["narasi"] for scene in scenes],
         "description": str(data.get("description") or "")[:600],
         "hashtags": [str(tag) for tag in hashtags][:8],
         "provider": provider,

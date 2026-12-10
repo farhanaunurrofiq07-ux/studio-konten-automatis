@@ -1,0 +1,93 @@
+{
+  "id": "2026-12-10-uji1",
+  "topic": "cara merawat baterai ponsel",
+  "status": "shotlisted",
+  "updated_at": "2026-12-10T23:23:03+07:00",
+  "created_at": "2026-12-10T23:23:02+07:00",
+  "history": [
+    {
+      "at": "2026-12-10T23:23:02+07:00",
+      "status": "scripted",
+      "note": "provider teks: local"
+    },
+    {
+      "at": "2026-12-10T23:23:03+07:00",
+      "status": "shotlisted",
+      "note": "6 shot"
+    }
+  ],
+  "script": {
+    "title": "cara merawat baterai ponsel",
+    "hook": "Pernah dengar soal cara merawat baterai ponsel?",
+    "lines": [
+      "Pernah dengar soal cara merawat baterai ponsel?",
+      "Banyak orang belum tahu fakta dasar tentang cara merawat baterai ponsel.",
+      "Pertama, cek dulu sumbernya. Jangan langsung percaya.",
+      "Kedua, lihat angkanya. Data lebih jujur dari opini.",
+      "Ketiga, mulai dari langkah kecil hari ini.",
+      "Simpan video ini supaya tidak lupa soal cara merawat baterai ponsel."
+    ],
+    "scenes": [
+      {
+        "narasi": "Pernah dengar soal cara merawat baterai ponsel?",
+        "prompt": "A person in a bright Indonesian living room talking to the camera about cara merawat baterai ponsel, medium shot, soft window light, static camera, photorealistic"
+      },
+      {
+        "narasi": "Banyak orang belum tahu fakta dasar tentang cara merawat baterai ponsel.",
+        "prompt": "A person in a bright Indonesian living room talking to the camera about cara merawat baterai ponsel, medium shot, soft window light, static camera, photorealistic"
+      },
+      {
+        "narasi": "Pertama, cek dulu sumbernya. Jangan langsung percaya.",
+        "prompt": "A person in a bright Indonesian living room talking to the camera about cara merawat baterai ponsel, medium shot, soft window light, static camera, photorealistic"
+      },
+      {
+        "narasi": "Kedua, lihat angkanya. Data lebih jujur dari opini.",
+        "prompt": "A person in a bright Indonesian living room talking to the camera about cara merawat baterai ponsel, medium shot, soft window light, static camera, photorealistic"
+      },
+      {
+        "narasi": "Ketiga, mulai dari langkah kecil hari ini.",
+        "prompt": "A person in a bright Indonesian living room talking to the camera about cara merawat baterai ponsel, medium shot, soft window light, static camera, photorealistic"
+      },
+      {
+        "narasi": "Simpan video ini supaya tidak lupa soal cara merawat baterai ponsel.",
+        "prompt": "A person in a bright Indonesian living room talking to the camera about cara merawat baterai ponsel, medium shot, soft window light, static camera, photorealistic"
+      }
+    ],
+    "description": "Ringkasan singkat tentang cara merawat baterai ponsel. Fakta dasar, langkah praktis, tanpa basa-basi.",
+    "hashtags": [
+      "#edukasi",
+      "#fakta",
+      "#indonesia",
+      "#tips",
+      "#shorts"
+    ],
+    "provider": "local"
+  },
+  "scenes": [
+    {
+      "narasi": "Pernah dengar soal cara merawat baterai ponsel?",
+      "prompt": "A person in a bright Indonesian living room talking to the camera about cara merawat baterai ponsel, medium shot, soft window light, static camera, photorealistic"
+    },
+    {
+      "narasi": "Banyak orang belum tahu fakta dasar tentang cara merawat baterai ponsel.",
+      "prompt": "A person in a bright Indonesian living room talking to the camera about cara merawat baterai ponsel, medium shot, soft window light, static camera, photorealistic"
+    },
+    {
+      "narasi": "Pertama, cek dulu sumbernya. Jangan langsung percaya.",
+      "prompt": "A person in a bright Indonesian living room talking to the camera about cara merawat baterai ponsel, medium shot, soft window light, static camera, photorealistic"
+    },
+    {
+      "narasi": "Kedua, lihat angkanya. Data lebih jujur dari opini.",
+      "prompt": "A person in a bright Indonesian living room talking to the camera about cara merawat baterai ponsel, medium shot, soft window light, static camera, photorealistic"
+    },
+    {
+      "narasi": "Ketiga, mulai dari langkah kecil hari ini.",
+      "prompt": "A person in a bright Indonesian living room talking to the camera about cara merawat baterai ponsel, medium shot, soft window light, static camera, photorealistic"
+    },
+    {
+      "narasi": "Simpan video ini supaya tidak lupa soal cara merawat baterai ponsel.",
+      "prompt": "A person in a bright Indonesian living room talking to the camera about cara merawat baterai ponsel, medium shot, soft window light, static camera, photorealistic"
+    }
+  ],
+  "shots": 6
+}

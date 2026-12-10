@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import platform
 import shutil
@@ -181,6 +182,37 @@ def cmd_mock_clips(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_scenes(args: argparse.Namespace) -> int:
+    """Cetak scene job sebagai JSON untuk pembuat klip Kaggle."""
+    job = load_job(args.job)
+    scenes = pipeline.scenes_for_job(job, args.limit)
+    if not scenes:
+        print(f"Job {job.id} tidak punya scene.", file=sys.stderr)
+        return 2
+    tanpa_prompt = [s for s in scenes if not s.get("prompt")]
+    if tanpa_prompt:
+        print(
+            f"Peringatan: {len(tanpa_prompt)} scene belum punya prompt visual.",
+            file=sys.stderr,
+        )
+    print(json.dumps(scenes, ensure_ascii=False, indent=2))
+    return 0
+
+
+def cmd_attach_clips(args: argparse.Namespace) -> int:
+    """Pasang klip hasil Kaggle ke scene job: satu scene = satu klip."""
+    job = load_job(args.job)
+    try:
+        shots = pipeline.attach_clips(job, Path(args.folder), args.limit)
+    except StudioError as exc:
+        print(f"Gagal pasang klip: {exc}", file=sys.stderr)
+        return 2
+    print(f"{len(shots)} scene terpasang ke klip di {args.folder}")
+    for shot in shots:
+        print(f"{shot['order']}. {shot['clip']} ({shot['duration']}s): {shot['line'][:60]}")
+    return 0
+
+
 def cmd_new(args: argparse.Namespace) -> int:
     job = pipeline.create_from_topic(args.topic, job_id=args.id)
     print(f"Job dibuat: {job.id}")
@@ -213,6 +245,19 @@ def cmd_notify(args: argparse.Namespace) -> int:
     job = load_job(args.job)
     notifier.send_preview(job)
     print(f"Preview {job.id} terkirim.")
+    return 0
+
+
+def cmd_kabar(args: argparse.Namespace) -> int:
+    """Kirim satu pesan progres singkat ke Telegram. Gagal kirim tidak fatal."""
+    if not config.telegram_enabled():
+        print("Telegram belum diisi. Kabar tidak dikirim.")
+        return 0
+    try:
+        notifier.Telegram().send_message(args.teks)
+        print(f"Kabar terkirim: {args.teks}")
+    except Exception as exc:
+        print(f"Kabar gagal dikirim: {exc}")
     return 0
 
 
@@ -361,6 +406,17 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--folder", required=True)
     p.set_defaults(func=cmd_attach_job)
 
+    p = sub.add_parser("scenes", help="cetak scene job (narasi + prompt visual) sebagai JSON")
+    p.add_argument("--job", required=True)
+    p.add_argument("--limit", type=int, default=0, help="batasi jumlah scene (uji hemat kuota)")
+    p.set_defaults(func=cmd_scenes)
+
+    p = sub.add_parser("attach-clips", help="pasang klip Kaggle ke scene job")
+    p.add_argument("--job", required=True)
+    p.add_argument("--folder", required=True)
+    p.add_argument("--limit", type=int, default=0)
+    p.set_defaults(func=cmd_attach_clips)
+
     p = sub.add_parser("plan", help="topik berikutnya -> ide + skrip + shot list (GitHub Actions)")
     p.add_argument("--no-notify", action="store_true")
     p.set_defaults(func=cmd_plan)
@@ -373,6 +429,10 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("notify", help="kirim preview + tombol ke Telegram")
     p.add_argument("--job", required=True)
     p.set_defaults(func=cmd_notify)
+
+    p = sub.add_parser("kabar", help="kirim satu pesan progres ke Telegram")
+    p.add_argument("--teks", required=True)
+    p.set_defaults(func=cmd_kabar)
 
     p = sub.add_parser("bot", help="jalankan bot Telegram (polling)")
     p.set_defaults(func=cmd_bot)
