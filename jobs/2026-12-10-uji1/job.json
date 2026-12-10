@@ -2,7 +2,7 @@
   "id": "2026-12-10-uji1",
   "topic": "cara merawat baterai ponsel",
   "status": "shotlisted",
-  "updated_at": "2026-12-10T23:23:03+07:00",
+  "updated_at": "2026-12-11T00:32:05+07:00",
   "created_at": "2026-12-10T23:23:02+07:00",
   "history": [
     {
@@ -89,5 +89,6 @@
       "prompt": "A person in a bright Indonesian living room talking to the camera about cara merawat baterai ponsel, medium shot, soft window light, static camera, photorealistic"
     }
   ],
-  "shots": 6
+  "shots": 6,
+  "mode": "cepat"
 }

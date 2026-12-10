@@ -182,6 +182,20 @@ def cmd_mock_clips(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_mode(args: argparse.Namespace) -> int:
+    job = load_job(args.job)
+    print(job.data.get("mode") or "cepat")
+    return 0
+
+
+def cmd_set_mode(args: argparse.Namespace) -> int:
+    job = load_job(args.job)
+    job.data["mode"] = args.mode
+    job.save()
+    print(f"Mode job {job.id}: {args.mode}")
+    return 0
+
+
 def cmd_scenes(args: argparse.Namespace) -> int:
     """Cetak scene job sebagai JSON untuk pembuat klip Kaggle."""
     job = load_job(args.job)
@@ -405,6 +419,15 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--job", required=True)
     p.add_argument("--folder", required=True)
     p.set_defaults(func=cmd_attach_job)
+
+    p = sub.add_parser("mode", help="cetak mode render job (cepat/kualitas)")
+    p.add_argument("--job", required=True)
+    p.set_defaults(func=cmd_mode)
+
+    p = sub.add_parser("set-mode", help="atur mode render job")
+    p.add_argument("--job", required=True)
+    p.add_argument("--mode", required=True, choices=["cepat", "kualitas"])
+    p.set_defaults(func=cmd_set_mode)
 
     p = sub.add_parser("scenes", help="cetak scene job (narasi + prompt visual) sebagai JSON")
     p.add_argument("--job", required=True)

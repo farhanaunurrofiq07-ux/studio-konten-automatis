@@ -30,6 +30,14 @@ on:
         required: false
         default: "0"
         type: string
+      mode:
+        description: "Mode klip: cepat (LoRA 4 step, 81 frame) atau kualitas (30 step, 121 frame)"
+        required: false
+        default: cepat
+        type: choice
+        options:
+          - cepat
+          - kualitas
 
 permissions:
   contents: read
@@ -92,6 +100,7 @@ jobs:
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           INPUT_SCENES: ${{ inputs.scenes }}
           INPUT_REUSE: ${{ inputs.reuse }}
+          INPUT_MODE: ${{ inputs.mode }}
           JOB_ID: ${{ steps.param.outputs.job_id }}
         run: |
           set -euo pipefail
@@ -118,6 +127,12 @@ jobs:
             python -m studio kabar --teks "$1" || echo "kabar gagal, lanjut"
           }
 
+          MODE="${INPUT_MODE:-}"
+          if [ "$MODE" != "cepat" ] && [ "$MODE" != "kualitas" ]; then
+            MODE=$(python -m studio mode --job "$JOB_ID")
+          fi
+          python -m studio set-mode --job "$JOB_ID" --mode "$MODE"
+
           LIMIT="${INPUT_SCENES:-0}"
           if ! [[ "$LIMIT" =~ ^[0-9]+$ ]]; then LIMIT=0; fi
           python -m studio scenes --job "$JOB_ID" --limit "$LIMIT" > /tmp/scenes.json
@@ -131,7 +146,7 @@ jobs:
             echo "Pakai output kernel Kaggle terakhir, tanpa push ulang dan tanpa GPU baru."
             kabar "Render: memakai klip Kaggle terakhir untuk $N scene"
           else
-          python kaggle/patch_notebook.py --scenes /tmp/scenes.json --out kaggle/push
+          python kaggle/patch_notebook.py --scenes /tmp/scenes.json --out kaggle/push --mode "$MODE"
           kabar "Render: membuat klip scene 1 dari $N"
 
           kaggle kernels push -p kaggle/push
@@ -162,6 +177,10 @@ jobs:
 
           mkdir -p "clips/$JOB_ID"
           kaggle kernels output farhanrofiq/wan22-klip -p "clips/$JOB_ID" 2>&1 || true
+          TIMING=$(find "clips/$JOB_ID" -name 'timing.json' | head -n 1)
+          if [ -n "$TIMING" ]; then
+            echo "Waktu per klip:"; cat "$TIMING"
+          fi
           JUMLAH=$(find "clips/$JOB_ID" -name '*.mp4' -size +100k | wc -l)
           echo "Klip lebih dari 100 KB: $JUMLAH"
           if [ "$JUMLAH" -lt "$N" ]; then

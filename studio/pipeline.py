@@ -37,6 +37,7 @@ def create_from_topic(topic: str, job_id: str | None = None) -> Job:
     script = textgen.generate_script(topic)
     job.data["script"] = script
     job.data["scenes"] = scenes_dari_script(script)
+    job.data.setdefault("mode", "cepat")
     job.save()
     job.set_status("scripted", f"provider teks: {script.get('provider')}")
     if assets.list_clips() or config.mock_enabled():
