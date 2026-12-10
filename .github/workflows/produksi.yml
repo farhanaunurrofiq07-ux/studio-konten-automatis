@@ -93,7 +93,8 @@ jobs:
             echo "Secret KAGGLE_USERNAME atau KAGGLE_KEY kosong." >&2
             exit 1
           fi
-          pip install -q kaggle
+          # Paket kaggle 2.x butuh six; sebagian image tidak membawanya.
+          pip install -q kaggle six
           mkdir -p ~/.kaggle
           python - <<'PY'
           import json, os
