@@ -271,6 +271,15 @@ Scene (narasi + prompt visual bahasa Inggris) disimpan di `job.json` saat job
 dibuat. Prompt itu yang dipakai kernel, bukan teks tetap. `scenes=1` pada
 `workflow_dispatch` membuat satu scene saja untuk uji hemat kuota.
 
+Mode klip: `cepat` (default) memakai LoRA 4 langkah PEFT untuk Wan 2.2 TI2V-5B
+dari repo publik `Perflow-Shuai/LongLive-LoRA-Wan2.2-TI2V-5B-nonAR-DMD-main-RGS3-iter1000`
+(`adapter_model.safetensors`), 4 steps, 81 frame, 480x832, guidance 1.0.
+`kualitas` tetap 30 steps dan 121 frame tanpa LoRA. Bila LoRA gagal diunduh
+atau dimuat, kernel kembali ke 30 steps tanpa LoRA dan tetap jalan. Mode
+tersimpan di `job.json` (`python -m studio mode/set-mode`) dan bisa dioper
+dari `workflow_dispatch` (`mode=cepat|kualitas`). Waktu per klip ditulis ke
+`timing.json` di folder output.
+
 Pesan Telegram per job maksimal 4: mulai klip, klip selesai, video terkirim,
 lalu pertanyaan nilai. Bila kuota GPU habis, bot mengirim
 `Render: kuota GPU Kaggle habis minggu ini, coba Sabtu` dan render dilewati.
