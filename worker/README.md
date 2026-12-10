@@ -258,6 +258,27 @@ sama (KV `nilai:<job_id>`).
 Ringkasan harian: cron worker `30 16 * * *` (23:30 WIB) meringkas `log:<tanggal>`
 jadi 3 baris, menambahkannya ke `mem:shared`, lalu menghapus log lebih dari 7 hari.
 
+### Klip dibuat di cloud (10 Des 2026)
+
+`produksi.yml` sekarang membuat klip Wan 2.2 di Kaggle sebelum render, jadi
+laptop boleh mati. Urutannya: pasang `kaggle` + `six`, tulis kredensial dari
+secret `KAGGLE_USERNAME`/`KAGGLE_KEY` ke `~/.kaggle/kaggle.json` (isi tidak
+dicetak, `chmod 600`), ambil scene dari job, tulis shot list ke notebook, push
+kernel, pantau status tiap 30 detik sampai 40 menit, unduh hasil ke
+`clips/<job_id>`, cek `.mp4` > 100 KB dan `ffprobe`, lalu pasang klip ke scene.
+
+Scene (narasi + prompt visual bahasa Inggris) disimpan di `job.json` saat job
+dibuat. Prompt itu yang dipakai kernel, bukan teks tetap. `scenes=1` pada
+`workflow_dispatch` membuat satu scene saja untuk uji hemat kuota.
+
+Pesan Telegram per job maksimal 4: mulai klip, klip selesai, video terkirim,
+lalu pertanyaan nilai. Bila kuota GPU habis, bot mengirim
+`Render: kuota GPU Kaggle habis minggu ini, coba Sabtu` dan render dilewati.
+
+Perintah baru: `python -m studio scenes --job <id> [--limit N]`,
+`python -m studio attach-clips --job <id> --folder clips/<id> [--limit N]`,
+`python -m studio kabar --teks "..."`.
+
 ### Rantai obrolan antar agent (10 Des 2026)
 
 Perintah tanpa awalan agent, atau perintah ke Orchestrator, sekarang menjalankan
