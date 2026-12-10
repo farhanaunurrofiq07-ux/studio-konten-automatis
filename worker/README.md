@@ -258,6 +258,36 @@ sama (KV `nilai:<job_id>`).
 Ringkasan harian: cron worker `30 16 * * *` (23:30 WIB) meringkas `log:<tanggal>`
 jadi 3 baris, menambahkannya ke `mem:shared`, lalu menghapus log lebih dari 7 hari.
 
+### Rantai obrolan antar agent (10 Des 2026)
+
+Perintah tanpa awalan agent, atau perintah ke Orchestrator, sekarang menjalankan
+rantai 4 pesan berurutan di grup:
+
+1. Orchestrator menulis rencana 3-5 baris.
+2. Analis mengirim topik, alasan, gerbang, dan hook.
+3. Penulis mengirim naskah 3 scene (narasi + prompt visual).
+4. Orchestrator menutup: `Bahan siap. Tulis: buat klip.`
+
+Render TIDAK jalan otomatis. GPU baru dipakai setelah Farhan menulis `buat klip`
+atau menekan tombol Setuju. Tiap agent memakai `skill:` dan `mem:` miliknya
+sendiri; blok MEMORI tidak pernah dikirim ke grup.
+
+Teknis:
+
+- Rantai jalan lewat `ctx.waitUntil` setelah webhook menjawab, jadi Telegram
+tidak menunggu. Batas: 4 pesan agent dan 30 detik per perintah. Bila waktu
+habis, Orchestrator mengirim `lanjut nanti, ketik 'lanjut'`.
+- Status disimpan di KV `chain:<chat>:<topic>` (langkah selesai + bahan tiap
+langkah). `lanjut` meneruskan langkah yang belum jalan tanpa mengulang.
+- Kunci `chain:lock:<chat>:<topic>` (TTL 60 detik) mencegah dua rantai dari
+satu perintah; perintah kedua saat rantai jalan diabaikan.
+- `/stop` membatalkan rantai. Pesan yang belum terkirim tidak dikirim
+(termasuk pesan gagal dari model).
+- Bila semua model gagal (429/403), agent yang gagal mengirim satu pesan jujur
+`otak sedang penuh, coba lagi nanti. Ketik lanjut.`
+- Model Gemini yang terakhir berhasil dicoba lebih dulu (KV `gemini:model:ok`,
+10 menit), supaya rantai tidak lambat karena model yang sedang kena kuota.
+
 Cara membuat grupnya ada di langkah terakhir laporan turn ini: buat grup,
 hidupkan Topics, buat topic Orchestrator/Analis/Penulis/Render, lalu
 tambahkan @Kuahcilok_bot sebagai admin.

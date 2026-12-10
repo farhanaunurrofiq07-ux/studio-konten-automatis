@@ -120,14 +120,14 @@ const INTRO = {
 };
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
     const path = url.pathname.replace(/\/+$/, "") || "/";
     if (path === "/telegram" || path === "/grup") {
       if (request.method !== "POST") {
         return json({ ok: false, error: "method not allowed" }, 405);
       }
-      return handleWebhook(request, env, path === "/grup" ? "grup" : "pribadi");
+      return handleWebhook(request, env, path === "/grup" ? "grup" : "pribadi", ctx);
     }
     if (path === "/log") {
       if (request.method !== "GET") {
@@ -668,7 +668,16 @@ async function tanyaGemini(env, agent, teksUser, konteks = "", riwayat = []) {
   const akhir = contents[contents.length - 1];
   if (akhir && akhir.role === "user") akhir.parts[0].text += `\n${isi}`;
   else contents.push({ role: "user", parts: [{ text: isi }] });
-  for (const model of modelGemini(env)) {
+  // Model yang terakhir berhasil dicoba lebih dulu, supaya rantai tidak lambat
+  // karena mencoba model yang sedang kena kuota.
+  let urut = modelGemini(env);
+  if (env.STATE) {
+    try {
+      const ok = await env.STATE.get("gemini:model:ok");
+      if (ok && urut.includes(ok)) urut = [ok, ...urut.filter((m) => m !== ok)];
+    } catch {}
+  }
+  for (const model of urut) {
     try {
       const url =
         `https://generativelanguage.googleapis.com/v1beta/models/` +
@@ -695,7 +704,14 @@ async function tanyaGemini(env, agent, teksUser, konteks = "", riwayat = []) {
         data.candidates[0].content &&
         data.candidates[0].content.parts &&
         data.candidates[0].content.parts.map((p) => p.text || "").join("");
-      if (teks && teks.trim()) return teks.trim();
+      if (teks && teks.trim()) {
+        if (env.STATE) {
+          try {
+            await env.STATE.put("gemini:model:ok", model, { expirationTtl: 600 });
+          } catch {}
+        }
+        return teks.trim();
+      }
       console.log("Gemini balasan kosong", model);
     } catch (exc) {
       console.log("Gemini error", model, String(exc));
@@ -1012,9 +1028,211 @@ async function perintahNyata(env, teks, by) {
   return null;
 }
 
+// --- Rantai obrolan antar agent -------------------------------------------
+// Perintah tanpa awalan agent (atau ke Orchestrator) menjalankan rantai:
+// rencana -> Analis -> Penulis -> penutup. Render TIDAK jalan otomatis.
+
+const LANGKAH_RANTAI = ["rencana", "analis", "penulis", "tutup"];
+const BATAS_RANTAI_MS = 30000;
+
+function kunciRantai(chatId, threadId) {
+  return `chain:${chatId}:${threadId || 0}`;
+}
+
+function kunciLockRantai(chatId, threadId) {
+  return `chain:lock:${chatId}:${threadId || 0}`;
+}
+
+async function bacaRantai(env, chatId, threadId) {
+  if (!env.STATE) return null;
+  try {
+    return await env.STATE.get(kunciRantai(chatId, threadId), "json");
+  } catch {
+    return null;
+  }
+}
+
+async function simpanRantai(env, chatId, threadId, state) {
+  if (!env.STATE) return;
+  try {
+    await env.STATE.put(kunciRantai(chatId, threadId), JSON.stringify(state), {
+      expirationTtl: 24 * 60 * 60,
+    });
+  } catch (exc) {
+    console.log("Gagal simpan rantai:", String(exc));
+  }
+}
+
+/** Satu pesan langkah rantai: dikirim ke topic agent itu bila sudah dipetakan. */
+async function kirimLangkah(env, chatId, threadId, agent, isi, perintah, langkah) {
+  // /stop bisa datang kapan saja: jangan kirim apa pun sesudahnya.
+  const state = await bacaRantai(env, chatId, threadId);
+  if (state && state.status === "stop") {
+    console.log("Rantai stop, pesan dibatalkan", langkah);
+    return null;
+  }
+  const tujuan = (await threadAgent(env, chatId, agent)) || threadId;
+  const entri = {
+    jalur: "grup",
+    chat_id: chatId,
+    thread_id: tujuan,
+    dari: "rantai",
+    text_in: potong(perintah, 200),
+    agent,
+    langkah,
+    text_out: "",
+  };
+  await balasAgent(env, chatId, tujuan, agent, isi, entri);
+  await catatLog(env, entri);
+  return tujuan;
+}
+
+/** Jalankan langkah rantai yang belum selesai. Berhenti bila /stop atau waktu habis. */
+async function jalanRantai(env, chatId, threadId, perintah) {
+  const mulai = Date.now();
+  let state = await bacaRantai(env, chatId, threadId);
+  if (!state) return;
+  const bahan = state.bahan || {};
+
+  for (const langkah of LANGKAH_RANTAI) {
+    state = await bacaRantai(env, chatId, threadId);
+    if (!state || state.status !== "jalan") {
+      console.log("Rantai berhenti sebelum langkah", langkah, state && state.status);
+      return;
+    }
+    if ((state.selesai || []).includes(langkah)) continue;
+
+    if (Date.now() - mulai > BATAS_RANTAI_MS - 2000) {
+      await kirimLangkah(
+        env, chatId, threadId, "Orchestrator",
+        "lanjut nanti, ketik 'lanjut'", perintah, "jeda",
+      );
+      state.status = "jeda";
+      state.bahan = bahan;
+      await simpanRantai(env, chatId, threadId, state);
+      return;
+    }
+
+    let teks = "";
+    let agent = "Orchestrator";
+
+    if (langkah === "rencana") {
+      const jawab = await tanyaGemini(
+        env,
+        "Orchestrator",
+        `Perintah Farhan: ${perintah}\n\n` +
+          "Tulis rencana kerja 3-5 baris untuk tim (Analis, Penulis, Render). " +
+          "Sebut urutannya, jangan tanya balik, jangan render.",
+      );
+      if (!jawab) {
+        await kirimLangkah(env, chatId, threadId, "Orchestrator", "otak sedang penuh, coba lagi nanti. Ketik lanjut.", perintah, "gagal");
+        state.status = "jeda";
+        await simpanRantai(env, chatId, threadId, state);
+        return;
+      }
+      teks = jawab;
+      bahan.rencana = teks;
+    } else if (langkah === "analis") {
+      agent = "Analis";
+      const jawab = await tanyaGemini(
+        env,
+        "Analis",
+        `Perintah Farhan: ${perintah}\n\nRencana Orchestrator:\n${bahan.rencana || "-"}\n\n` +
+          "Beri 1 topik terbaik untuk perintah ini, lengkap dengan alasan, gerbang, dan hook.",
+      );
+      if (!jawab) {
+        await kirimLangkah(env, chatId, threadId, "Analis", "otak sedang penuh, coba lagi nanti. Ketik lanjut.", perintah, "gagal");
+        state.status = "jeda";
+        await simpanRantai(env, chatId, threadId, state);
+        return;
+      }
+      teks = jawab;
+      bahan.analis = teks;
+    } else if (langkah === "penulis") {
+      agent = "Penulis";
+      const jawab = await tanyaGemini(
+        env,
+        "Penulis",
+        `Perintah Farhan: ${perintah}\n\nTopik dari Analis:\n${bahan.analis || "-"}\n\n` +
+          "Tulis naskah 3 scene sesuai aturanmu: tiap scene satu kalimat narasi + satu prompt visual yang cocok.",
+      );
+      if (!jawab) {
+        await kirimLangkah(env, chatId, threadId, "Penulis", "otak sedang penuh, coba lagi nanti. Ketik lanjut.", perintah, "gagal");
+        state.status = "jeda";
+        await simpanRantai(env, chatId, threadId, state);
+        return;
+      }
+      teks = jawab;
+      bahan.penulis = teks;
+    } else {
+      teks = `Bahan siap. Tulis: buat klip.\nTopik: ${satuBaris(bahan.analis || perintah, 160)}\nRender tidak jalan otomatis karena GPU mahal.`;
+      bahan.tutup = teks;
+    }
+
+    // /stop bisa datang saat model sedang bekerja: periksa lagi sebelum kirim.
+    const cek = await bacaRantai(env, chatId, threadId);
+    if (!cek || cek.status !== "jalan") {
+      console.log("Rantai dibatalkan sebelum kirim", langkah);
+      return;
+    }
+
+    await kirimLangkah(env, chatId, threadId, agent, teks, perintah, langkah);
+
+    state = cek;
+    state.selesai = [...(state.selesai || []), langkah];
+    state.bahan = bahan;
+    await simpanRantai(env, chatId, threadId, state);
+  }
+
+  state.status = "selesai";
+  state.bahan = bahan;
+  await simpanRantai(env, chatId, threadId, state);
+  if (env.STATE) {
+    try {
+      await env.STATE.delete(kunciLockRantai(chatId, threadId));
+    } catch {}
+  }
+}
+
+/** Mulai rantai baru. Kembalikan true bila perintah ditangani (termasuk saat ditolak). */
+async function mulaiRantai(env, ctx, chatId, threadId, perintah) {
+  if (!env.STATE) return false;
+  const lama = await bacaRantai(env, chatId, threadId);
+  if (lama && lama.status === "jalan") {
+    console.log("Rantai masih jalan, perintah kedua diabaikan");
+    return true;
+  }
+  const lockKey = kunciLockRantai(chatId, threadId);
+  try {
+    if (await env.STATE.get(lockKey)) {
+      console.log("Lock rantai aktif, perintah kedua diabaikan");
+      return true;
+    }
+    await env.STATE.put(lockKey, String(Date.now()), { expirationTtl: 60 });
+  } catch (exc) {
+    console.log("Gagal pasang lock rantai:", String(exc));
+  }
+  const state = {
+    status: "jalan",
+    perintah,
+    selesai: [],
+    bahan: {},
+    mulai: new Date().toISOString(),
+  };
+  console.log("RANTAI_MULAI", kunciRantai(chatId, threadId), perintah.slice(0, 60));
+  await simpanRantai(env, chatId, threadId, state);
+  const tugas = jalanRantai(env, chatId, threadId, perintah);
+  if (ctx && typeof ctx.waitUntil === "function") {
+    ctx.waitUntil(tugas);
+  } else {
+    await tugas;
+  }
+  return true;
+}
+
 // --- update dari Telegram -------------------------------------------------
 
-async function handleWebhook(request, env, jalur) {
+async function handleWebhook(request, env, jalur, ctx) {
   const secret = request.headers.get("X-Telegram-Bot-Api-Secret-Token") || "";
   if (!env.TELEGRAM_SECRET || !safeEqual(secret, env.TELEGRAM_SECRET)) {
     return json({ ok: false, error: "unauthorized" }, 401);
@@ -1085,7 +1303,7 @@ async function handleWebhook(request, env, jalur) {
       await onCallback(env, callback, chatId || pemilik);
     } else if (message) {
       if (adalahGrup) {
-        await onMessageGrup(env, message, chatId);
+        await onMessageGrup(env, message, chatId, ctx);
       } else {
         await onMessage(env, message, chatId || pemilik);
       }
@@ -1227,6 +1445,7 @@ const BANTUAN_GRUP = [
   "Hapus ingatan percakapan di topic ini: /lupakan",
   "Lihat aturan kerja agent: /skill penulis (atau Orchestrator/Analis/Render)",
   "Memori: /ingat <teks> (tambah 'user' untuk catatan tentang Farhan), /memori penulis, /lupamemori penulis",
+  "Rantai agent jalan otomatis: tulis perintah tanpa awalan. Stop: /stop. Lanjut: lanjut",
 ].join("\n");
 
 /** Chat pribadi: perilaku lama persis, plus teks bebas dijawab agent. */
@@ -1292,11 +1511,11 @@ async function onMessage(env, message, chatId) {
 
   // Perintah lain (/pakai, /alias, /panggilan, /perkenalan) tetap dilayani
   // lewat jalur grup, walau diketik di chat pribadi.
-  await onMessageGrup(env, message, chatId);
+  await onMessageGrup(env, message, chatId, null);
 }
 
 /** Grup + Topics: router agent. Semua balasan diawali nama agent. */
-async function onMessageGrup(env, message, chatId) {
+async function onMessageGrup(env, message, chatId, ctx = null) {
   const teks = String(message.text || "").trim();
   if (!teks) return;
   const threadId = message.message_thread_id || null;
@@ -1515,6 +1734,43 @@ async function onMessageGrup(env, message, chatId) {
     return;
   }
 
+  // --- Hentikan atau lanjutkan rantai --------------------------------------
+  if (/^\/stop\b/i.test(teks)) {
+    const state = await bacaRantai(env, chatId, threadId);
+    if (state && state.status !== "selesai") {
+      state.status = "stop";
+      await simpanRantai(env, chatId, threadId, state);
+    }
+    try {
+      if (env.STATE) await env.STATE.delete(kunciLockRantai(chatId, threadId));
+    } catch {}
+    await balasAgent(env, chatId, threadId, "Orchestrator", "Rantai dihentikan. Tidak ada pesan berikutnya.", entri);
+    await catatLog(env, entri);
+    return;
+  }
+
+  if (/^\/?lanjut\b/i.test(teks)) {
+    const state = await bacaRantai(env, chatId, threadId);
+    if (!state || !(state.selesai || []).length) {
+      await balasAgent(env, chatId, threadId, "Orchestrator", "Tidak ada rantai untuk dilanjutkan.", entri);
+      await catatLog(env, entri);
+      return;
+    }
+    if (state.status === "selesai") {
+      await balasAgent(env, chatId, threadId, "Orchestrator", "Rantai ini sudah selesai.", entri);
+      await catatLog(env, entri);
+      return;
+    }
+    state.status = "jalan";
+    await simpanRantai(env, chatId, threadId, state);
+    await balasAgent(env, chatId, threadId, "Orchestrator", "Lanjut dari langkah berikutnya.", entri);
+    await catatLog(env, entri);
+    const tugas = jalanRantai(env, chatId, threadId, state.perintah);
+    if (ctx && typeof ctx.waitUntil === "function") ctx.waitUntil(tugas);
+    else await tugas;
+    return;
+  }
+
   const nyata = await perintahNyata(env, teks, by);
   if (nyata) {
     await balasAgent(env, chatId, threadId, nyata.agent, nyata.teks, entri);
@@ -1531,6 +1787,15 @@ async function onMessageGrup(env, message, chatId) {
   const dariTeks = await agentDariTeks(env, teks);
   let agent = dariTeks.agent;
   let isi = dariTeks.teks;
+
+  // Perintah tanpa awalan agent (atau ke Orchestrator) menjalankan rantai
+  // supaya agent terlihat saling mengobrol. Sapaan pendek tidak dirantai.
+  const obrolanPendek = /^(halo|hai|hi|pagi|siang|malam|makasih|terima kasih|tes|test|ok|oke)\b/i.test(teks);
+  if (!obrolanPendek && (!dariTeks.eksplisit || agent === "Orchestrator")) {
+    const ditangani = await mulaiRantai(env, ctx, chatId, threadId, teks);
+    if (ditangani) return;
+  }
+
   if (!dariTeks.eksplisit) {
     const dariTopic = await agentDariTopic(env, threadId);
     if (dariTopic) agent = dariTopic;
