@@ -203,6 +203,27 @@ dikirim ke Gemini, jadi agent ingat jawaban Farhan dan tidak bertanya ulang.
 - Bila KV belum punya job, `setuju`/`buat klip` memakai job terbaru dari
   folder `jobs/` di repo.
 
+### Skill agent (10 Des 2026)
+
+Aturan kerja tiap agent ada di `skills/<agent>.md` (maksimal 1200 karakter).
+Sumber dan lisensinya dicatat di `skills/SOURCES.md`.
+
+Isi skill diunggah ke KV key `skill:orchestrator`, `skill:analis`,
+`skill:penulis`, `skill:render` dengan satu perintah:
+
+```bash
+CLOUDFLARE_API_TOKEN=<token deploy> CLOUDFLARE_ACCOUNT_ID=<account> \
+  node worker/scripts/upload-skills.mjs
+```
+
+Worker membacanya saat menjawab dan menggabungkannya ke system prompt agent.
+Deploy worker tetap satu perintah (`wrangler deploy`). Lihat aturan yang dipakai
+dari grup: `/skill penulis` (atau Orchestrator, Analis, Render) — maksimal 6 baris.
+
+Aturan khusus: Penulis dan Render wajib menulis satu scene = satu kalimat narasi
++ satu prompt visual yang cocok. Prompt visual bahasa Inggris untuk Wan 2.2 dan
+menyebut subjek, aksi, latar, cahaya, dan kamera. Minimal 3 scene.
+
 Cara membuat grupnya ada di langkah terakhir laporan turn ini: buat grup,
 hidupkan Topics, buat topic Orchestrator/Analis/Penulis/Render, lalu
 tambahkan @Kuahcilok_bot sebagai admin.

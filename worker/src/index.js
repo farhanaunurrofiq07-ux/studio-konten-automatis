@@ -84,13 +84,11 @@ const NAMA_AGENT = Object.keys(AGENTS);
 
 // Aturan tambahan untuk semua agent: baca riwayat dulu, jangan tanya ulang.
 const ATURAN =
-  "Aturan menjawab: baca riwayat percakapan sebelum menjawab. " +
+  "Aturan umum: baca riwayat percakapan sebelum menjawab. " +
   "Jangan tanya ulang hal yang sudah dijawab Farhan. Jangan membalas dengan pertanyaan saja. " +
-  "Bila Farhan menyebut topik atau link, langsung kerjakan bagianmu. " +
-  "Bila Farhan minta video, beri hasil konkret: judul, 5 kalimat narasi pendek, dan 3 gambaran shot. " +
-  "Akhiri dengan satu baris: Kalau setuju, tulis: buat klip. " +
+  "Ikuti aturan kerja dan format jawaban di atas. " +
   "Jangan mengaku sudah merender atau mengirim video bila belum ada perintah buat klip. " +
-  "Bahasa Indonesia santai, maksimal 10 baris.";
+  "Bahasa Indonesia santai, tanpa jargon, maksimal 12 baris.";
 const MAKS_KONTEKS = 8;
 
 // Cadangan perkenalan bila otak penuh. Teks utama selalu dari Gemini;
@@ -408,6 +406,16 @@ function kunciKonteks(chatId, threadId) {
   return `ctx:${chatId}:${threadId || 0}`;
 }
 
+/** Aturan kerja agent dari KV `skill:<agent>` (diunggah skrip upload-skills). */
+async function bacaSkill(env, agent) {
+  if (!env.STATE) return "";
+  try {
+    return (await env.STATE.get(`skill:${String(agent).toLowerCase()}`)) || "";
+  } catch {
+    return "";
+  }
+}
+
 async function bacaKonteks(env, chatId, threadId) {
   if (!env.STATE) return [];
   try {
@@ -465,7 +473,8 @@ async function tanyaGemini(env, agent, teksUser, konteks = "", riwayat = []) {
     console.log("GEMINI_API_KEY belum dipasang sebagai secret worker");
     return null;
   }
-  const system = `${AGENTS[agent].peran}\n\n${ATURAN}`;
+  const skill = await bacaSkill(env, agent);
+  const system = [skill, AGENTS[agent].peran, ATURAN].filter(Boolean).join("\n\n");
   const isi = konteks ? `${konteks}\n\nPesan Farhan: ${teksUser}` : teksUser;
   const contents = [];
   for (const r of Array.isArray(riwayat) ? riwayat : []) {
@@ -998,6 +1007,7 @@ const BANTUAN_GRUP = [
   "Ganti nama panggilanmu sendiri: /alias riset = analis  (lihat: /panggilan, hapus: /hapusalias riset)",
   "Pasang agent ke topic ini: /pakai analis (atau Orchestrator/Penulis/Render)",
   "Hapus ingatan percakapan di topic ini: /lupakan",
+  "Lihat aturan kerja agent: /skill penulis (atau Orchestrator/Analis/Render)",
 ].join("\n");
 
 /** Chat pribadi: perilaku lama persis, plus teks bebas dijawab agent. */
@@ -1090,6 +1100,32 @@ async function onMessageGrup(env, message, chatId) {
   if (/^\/perkenalan\b/i.test(teks)) {
     // Tepat 4 pesan: satu per agent, ke topic masing-masing.
     await kirimPerkenalan(env, chatId, threadId, "perkenalan");
+    return;
+  }
+
+  // --- Tampilkan aturan kerja agent ---------------------------------------
+  // /skill penulis  -> 5 baris pertama aturan + 1 baris judul.
+  const mSkill = teks.match(/^\/skill\s+(@?\S+)\s*$/i);
+  if (mSkill) {
+    const nama = NAMA_AGENT.find((a) => a.toLowerCase() === normalAlias(mSkill[1]));
+    if (!nama) {
+      await balasAgent(env, chatId, threadId, "Orchestrator", "Pilih agent: Orchestrator, Analis, Penulis, atau Render.\nContoh: /skill penulis", entri);
+      await catatLog(env, entri);
+      return;
+    }
+    const isi = await bacaSkill(env, nama);
+    if (!isi) {
+      await balasAgent(env, chatId, threadId, nama, `Aturan ${nama} belum diunggah. Jalankan worker/scripts/upload-skills.mjs.`, entri);
+      await catatLog(env, entri);
+      return;
+    }
+    const baris = isi
+      .split(/\n+/)
+      .map((s) => s.trim())
+      .filter((s) => s && !s.startsWith("#"))
+      .slice(0, 5);
+    await balasAgent(env, chatId, threadId, nama, `Aturan ${nama} (ringkas):\n${baris.join("\n")}`, entri);
+    await catatLog(env, entri);
     return;
   }
 
