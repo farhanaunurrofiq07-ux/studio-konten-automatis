@@ -97,9 +97,11 @@ def sel_shots(scenes: list[dict[str, str]]) -> str:
     shots = []
     for index, scene in enumerate(scenes, start=1):
         prompt = " ".join(str(scene.get("prompt") or PROMPT_CONTOH).split())
+        # id dari pemanggil dipakai supaya batch klip tetap bernomor scene aslinya.
+        sid = str(scene.get("id") or "").strip() or f"{index:03d}"
         shots.append(
             {
-                "id": f"{index:03d}",
+                "id": sid,
                 "prompt": prompt,
                 "negative": NEGATIVE,
                 "start_image": "",
