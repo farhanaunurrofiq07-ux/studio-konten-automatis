@@ -208,11 +208,11 @@ jobs:
             kabar "Render: memakai klip Kaggle terakhir untuk $N scene"
             ambil_output
           else
-          DEADLINE=$(( $(date +%s) + 4200 ))
+          DEADLINE=$(( $(date +%s) + 4800 ))
           PERCOBAAN=0
           while [ "$(jumlah_klip)" -lt "$N" ]; do
             if [ "$(date +%s)" -ge "$DEADLINE" ]; then
-              echo "Lewat batas waktu 70 menit. Klip terkumpul: $(jumlah_klip) dari $N." >&2
+              echo "Lewat batas waktu 80 menit. Klip terkumpul: $(jumlah_klip) dari $N." >&2
               kabar "Render: waktu habis, klip $(jumlah_klip) dari $N terkumpul"
               exit 1
             fi
