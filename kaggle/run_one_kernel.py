@@ -67,17 +67,19 @@ def ambil_output(folder: Path) -> list[Path]:
     for mp4 in sorted(tmp.rglob("*.mp4")):
         if mp4.stat().st_size < UKURAN_MIN:
             continue
-        dst = folder / mp4.name
+        nama = mp4.name
+        # Jangan anggap file bukti sebagai klip scene.
+        if nama.startswith("bukti-") or nama.startswith("_"):
+            continue
+        dst = folder / nama
         if not dst.exists() or dst.stat().st_size != mp4.stat().st_size:
             shutil.copy2(mp4, dst)
             baru.append(dst)
-        elif dst.exists():
-            pass
     # simpan timing/log kalau ada
     for nama in ("timing.json", "wan22-klip.log"):
         for f in tmp.rglob(nama):
             shutil.copy2(f, folder / nama)
-    return sorted(folder.glob("*.mp4"))
+    return sorted([p for p in folder.glob("*.mp4") if not p.name.startswith("bukti-") and not p.name.startswith("_")])
 
 
 def skala_1080(src: Path, dst: Path) -> Path:
@@ -96,7 +98,7 @@ def kirim_bukti(tg: Telegram | None, clip: Path, job_id: str, idx: str) -> str:
     if tg is None:
         return "telegram tidak aktif"
     try:
-        bukti = clip.parent / f"bukti-{clip.name}"
+        sub = clip.parent / "_bukti"; sub.mkdir(parents=True, exist_ok=True); bukti = sub / clip.name
         skala_1080(clip, bukti)
         tg.send_video(bukti, caption=f"BUKTI: scene {idx} job {job_id} jadi ({bukti.stat().st_size // 1024} KB, 1080x1920).")
         return "terkirim"
@@ -150,13 +152,27 @@ def main() -> int:
 
     kabar(tg, f"Mulai 1 kernel untuk semua scene. Job {args.job}, {n} scene, mode {mode}, slug {SLUG}.")
 
-    kode, out = run([sys.executable, "-m", "kaggle", "kernels", "push", "-p", "kaggle/push"], timeout=300)
-    print(out.strip()[-800:], flush=True)
-    if kode != 0:
-        if re.search(r"quota|maximum|exceeded|limit", out, re.I):
-            kabar(tg, f"Job {args.job}: Kaggle menolak push karena kuota/batas GPU habis. Pesan asli: {out.strip()[:350]}")
+    # Push harus diterima dulu. Kalau Kaggle balas batas sesi GPU,
+    # tunggu dan coba lagi (tanda diterima: status berubah dari COMPLETE lama).
+    # Jangan ambil output lama sebelum push diterima.
+    waktu_push_mulai = time.time()
+    push_diterima = False
+    percobaan_push = 0
+    while time.time() - waktu_push_mulai < args.batas_total_detik:
+        percobaan_push += 1
+        kode, out = run([sys.executable, "-m", "kaggle", "kernels", "push", "-p", "kaggle/push"], timeout=300)
+        print(out.strip()[-800:], flush=True)
+        if kode == 0:
+            push_diterima = True
+            break
+        if re.search(r"quota|maximum|exceeded|limit|batch gpu|session count", out, re.I):
+            kabar(tg, f"Job {args.job}: Kaggle menolak push (batas sesi GPU). Pesan asli: {out.strip()[:300]}. Percobaan {percobaan_push}: saya tunggu 2 menit lalu push lagi. Antrean GPU Kaggle memang panjang.")
         else:
-            kabar(tg, f"Job {args.job}: push kernel gagal. Pesan asli: {out.strip()[:350]}")
+            kabar(tg, f"Job {args.job}: push kernel balas error. Pesan asli: {out.strip()[:300]}. Percobaan {percobaan_push}: tunggu 1 menit lalu coba lagi.")
+        time.sleep(120 if percobaan_push % 2 == 1 else 60)
+    if not push_diterima:
+        st0 = status_kernel()
+        kabar(tg, f"Job {args.job}: push belum diterima Kaggle sampai batas waktu. Status kernel terakhir: {st0}. Pesan asli terakhir: {out.strip()[:300]}")
         return 2
 
     kabar(tg, f"Kernel {SLUG} sudah dipush untuk job {args.job}. Menunggu antrean/proses Kaggle (1 antrean untuk semua scene).")
@@ -165,7 +181,8 @@ def main() -> int:
     terakhir_bukti: set[str] = set()
     # kirim scene yang sudah ada (resume)
     for p in sorted(folder.glob("*.mp4")):
-        if p.stat().st_size > UKURAN_MIN:
+        if p.stat().st_size > UKURAN_MIN and not p.name.startswith(("bukti-", "_")):
+            # sudah ada sebelum push: anggap lama, jangan kirim ulang
             terakhir_bukti.add(p.name)
 
     status_terakhir = "QUEUED"
@@ -204,7 +221,7 @@ def main() -> int:
         time.sleep(30)
 
     ambil_output(folder)
-    ada = sorted([p for p in folder.glob("*.mp4") if p.stat().st_size > UKURAN_MIN], key=lambda x: x.name)
+    ada = sorted([p for p in folder.glob("*.mp4") if p.stat().st_size > UKURAN_MIN and not p.name.startswith(("bukti-", "_"))], key=lambda x: x.name)
     timing = folder / "timing.json"
     timing_obj = {}
     if timing.exists():

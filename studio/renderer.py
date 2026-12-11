@@ -84,7 +84,7 @@ def narrate(job: Job, shots: list[dict[str, Any]]) -> dict[int, dict[str, Any]]:
 def _normalize_clip(clip: Path, out: Path, seconds: float, width: int, height: int) -> Path:
     vf = (
         f"scale={width}:{height}:flags=lanczos:force_original_aspect_ratio=increase,"
-        f"crop={width}:{height}:flags=lanczos,fps={config.fps()},setsar=1,format=yuv420p"
+        f"crop={width}:{height},fps={config.fps()},setsar=1,format=yuv420p"
     )
     ffmpeg(
         [
