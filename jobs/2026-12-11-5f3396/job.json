@@ -1,0 +1,88 @@
+{
+  "id": "2026-12-11-5f3396",
+  "topic": "Tiga cara menghemat air di rumah",
+  "status": "scripted",
+  "updated_at": "2026-12-11T09:13:51+07:00",
+  "created_at": "2026-12-11T09:13:51+07:00",
+  "history": [
+    {
+      "at": "2026-12-11T09:13:51+07:00",
+      "status": "scripted",
+      "note": "provider teks: local"
+    }
+  ],
+  "script": {
+    "title": "Tiga cara menghemat air di rumah",
+    "hook": "Pernah dengar soal Tiga cara menghemat air di rumah?",
+    "lines": [
+      "Pernah dengar soal Tiga cara menghemat air di rumah?",
+      "Banyak orang belum tahu fakta dasar tentang Tiga cara menghemat air di rumah.",
+      "Pertama, cek dulu sumbernya. Jangan langsung percaya.",
+      "Kedua, lihat angkanya. Data lebih jujur dari opini.",
+      "Ketiga, mulai dari langkah kecil hari ini.",
+      "Simpan video ini supaya tidak lupa soal Tiga cara menghemat air di rumah."
+    ],
+    "scenes": [
+      {
+        "narasi": "Pernah dengar soal Tiga cara menghemat air di rumah?",
+        "prompt": "A person in a bright Indonesian living room talking to the camera about Tiga cara menghemat air di rumah, medium shot, soft window light, static camera, photorealistic"
+      },
+      {
+        "narasi": "Banyak orang belum tahu fakta dasar tentang Tiga cara menghemat air di rumah.",
+        "prompt": "A person in a bright Indonesian living room talking to the camera about Tiga cara menghemat air di rumah, medium shot, soft window light, static camera, photorealistic"
+      },
+      {
+        "narasi": "Pertama, cek dulu sumbernya. Jangan langsung percaya.",
+        "prompt": "A person in a bright Indonesian living room talking to the camera about Tiga cara menghemat air di rumah, medium shot, soft window light, static camera, photorealistic"
+      },
+      {
+        "narasi": "Kedua, lihat angkanya. Data lebih jujur dari opini.",
+        "prompt": "A person in a bright Indonesian living room talking to the camera about Tiga cara menghemat air di rumah, medium shot, soft window light, static camera, photorealistic"
+      },
+      {
+        "narasi": "Ketiga, mulai dari langkah kecil hari ini.",
+        "prompt": "A person in a bright Indonesian living room talking to the camera about Tiga cara menghemat air di rumah, medium shot, soft window light, static camera, photorealistic"
+      },
+      {
+        "narasi": "Simpan video ini supaya tidak lupa soal Tiga cara menghemat air di rumah.",
+        "prompt": "A person in a bright Indonesian living room talking to the camera about Tiga cara menghemat air di rumah, medium shot, soft window light, static camera, photorealistic"
+      }
+    ],
+    "description": "Ringkasan singkat tentang Tiga cara menghemat air di rumah. Fakta dasar, langkah praktis, tanpa basa-basi.",
+    "hashtags": [
+      "#edukasi",
+      "#fakta",
+      "#indonesia",
+      "#tips",
+      "#shorts"
+    ],
+    "provider": "local"
+  },
+  "scenes": [
+    {
+      "narasi": "Pernah dengar soal Tiga cara menghemat air di rumah?",
+      "prompt": "A person in a bright Indonesian living room talking to the camera about Tiga cara menghemat air di rumah, medium shot, soft window light, static camera, photorealistic"
+    },
+    {
+      "narasi": "Banyak orang belum tahu fakta dasar tentang Tiga cara menghemat air di rumah.",
+      "prompt": "A person in a bright Indonesian living room talking to the camera about Tiga cara menghemat air di rumah, medium shot, soft window light, static camera, photorealistic"
+    },
+    {
+      "narasi": "Pertama, cek dulu sumbernya. Jangan langsung percaya.",
+      "prompt": "A person in a bright Indonesian living room talking to the camera about Tiga cara menghemat air di rumah, medium shot, soft window light, static camera, photorealistic"
+    },
+    {
+      "narasi": "Kedua, lihat angkanya. Data lebih jujur dari opini.",
+      "prompt": "A person in a bright Indonesian living room talking to the camera about Tiga cara menghemat air di rumah, medium shot, soft window light, static camera, photorealistic"
+    },
+    {
+      "narasi": "Ketiga, mulai dari langkah kecil hari ini.",
+      "prompt": "A person in a bright Indonesian living room talking to the camera about Tiga cara menghemat air di rumah, medium shot, soft window light, static camera, photorealistic"
+    },
+    {
+      "narasi": "Simpan video ini supaya tidak lupa soal Tiga cara menghemat air di rumah.",
+      "prompt": "A person in a bright Indonesian living room talking to the camera about Tiga cara menghemat air di rumah, medium shot, soft window light, static camera, photorealistic"
+    }
+  ],
+  "mode": "cepat"
+}
