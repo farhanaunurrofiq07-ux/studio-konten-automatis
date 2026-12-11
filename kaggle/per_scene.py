@@ -44,7 +44,7 @@ UKURAN_MIN_KLIP = 10_000
 
 
 def slug_job(job_id: str, index: int, username: str) -> str:
-    return f"{username}/{job_id}-s{index}"
+    return f"{username}/wan22-{job_id}-s{index}"
 
 
 def slug_bersih(job_id: str) -> str:
