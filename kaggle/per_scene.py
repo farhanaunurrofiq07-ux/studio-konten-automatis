@@ -112,9 +112,9 @@ def buat_folder_kernel(job_id: str, index: int, scene: dict, mode: str) -> Path:
     meta = json.loads(
         (ROOT / "kaggle/push/kernel-metadata.json").read_text(encoding="utf-8")
     )
-    judul = job_id[-6:]
+    # Judul harus menghasilkan slug sama dengan id, kalau tidak Kaggle menolak.
     meta["id"] = slug_job(slug_bersih(job_id), index, USERNAME)
-    meta["title"] = f"Wan22 {judul} s{index}"
+    meta["title"] = f"Wan22 {slug_bersih(job_id)} s{index}"
     (folder / "kernel-metadata.json").write_text(
         json.dumps(meta, indent=2), encoding="utf-8"
     )
@@ -232,6 +232,7 @@ def kerjakan_scene(
     batas_detik: int,
     percobaan_maks: int,
     bukti_lock,
+    kunci_push=None,
 ) -> dict:
     """Satu scene = satu kernel. Hasil: dict status scene itu."""
     sid = f"{index:03d}"
@@ -253,7 +254,12 @@ def kerjakan_scene(
             pesan_error = f"siapkan kernel gagal: {exc}"
             continue
 
-        ok, out = push_kernel(slug, folder)
+        # Push satu-satu (jarak 8 dtk) supaya tidak kena 429. Sesudah push,
+        # kernel jalan sendiri di Kaggle jadi scene lain tidak menunggu.
+        if kunci_push is not None:
+            ok, out = push_serial(slug, folder, kunci_push)
+        else:
+            ok, out = push_kernel(slug, folder)
         if not ok:
             pesan_error = f"push kernel gagal: {out}"
             if re.search(r"quota|maximum|exceeded", out, re.I):
@@ -261,7 +267,20 @@ def kerjakan_scene(
                           f"Push ditolak: {out[:200]}")
                 return {"index": index, "status": "gagal", "pesan": pesan_error,
                         "file": "", "ukuran": 0}
-            continue
+            if re.search(r"429|too many requests|rate.?limit", out, re.I):
+                # Batas Kaggle: tunggu lalu coba lagi (tetap 1 percobaan penuh).
+                time.sleep(60)
+                if kunci_push is not None:
+                    ok2, out2 = push_serial(slug, folder, kunci_push)
+                else:
+                    ok2, out2 = push_kernel(slug, folder)
+                if ok2:
+                    pesan_error = out2
+                else:
+                    pesan_error = f"push kernel gagal setelah tunggu: {out2}"
+                    continue
+            else:
+                continue
 
         state, pesan = tunggu_kernel(slug, batas_detik)
         if state == "QUOTA":
@@ -291,6 +310,32 @@ def kerjakan_scene(
         print(f"scene {index} percobaan {coba} gagal: {pesan_error[:300]}", flush=True)
     return {"index": index, "status": "gagal", "pesan": pesan_error[:900],
             "file": "", "ukuran": 0}
+
+
+class _KunciPush:
+    """Push kernel harus satu-satu: Kaggle membatasi 429 bila 6 push bersamaan."""
+
+    def __init__(self) -> None:
+        import threading
+
+        self._lock = threading.Lock()
+        self._terakhir = 0.0
+
+    def __enter__(self):
+        self._lock.acquire()
+        jarak = time.time() - self._terakhir
+        if jarak < 8:
+            time.sleep(8 - jarak)
+        return self
+
+    def __exit__(self, *a):
+        self._terakhir = time.time()
+        self._lock.release()
+
+
+def push_serial(slug: str, folder: Path, kunci_push) -> tuple[bool, str]:
+    with kunci_push:
+        return push_kernel(slug, folder)
 
 
 class _KunciBukti:
@@ -340,12 +385,13 @@ def main() -> int:
               f"paralel maks {min(args.paralel, MAKS_PARALEL)}, mode {mode}.")
 
     kunci = _KunciBukti()
+    kunci_push = _KunciPush()
     hasil: dict[int, dict] = {}
     with ThreadPoolExecutor(max_workers=max(1, min(args.paralel, MAKS_PARALEL))) as ex:
         masa_depan = {
             ex.submit(
                 kerjakan_scene, args.job, i, scene, mode, folder_klip, tg,
-                args.batas_detik, args.percobaan, kunci,
+                args.batas_detik, args.percobaan, kunci, kunci_push,
             ): i
             for i, scene in enumerate(scenes, start=1)
         }
