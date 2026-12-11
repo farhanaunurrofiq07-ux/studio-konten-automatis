@@ -217,14 +217,15 @@ jobs:
           PERCOBAAN=0
           while [ "$(jumlah_klip)" -lt "$N" ]; do
             if [ "$(date +%s)" -ge "$DEADLINE" ]; then
-              echo "Lewat batas waktu 80 menit. Klip terkumpul: $(jumlah_klip) dari $N." >&2
-              kabar "Render: waktu habis, klip $(jumlah_klip) dari $N terkumpul"
-              exit 1
+              echo "Lewat batas waktu 80 menit. Klip terkumpul: $(jumlah_klip) dari $N. Render lanjut dengan yang ada."
+              kabar "Render: waktu habis, klip $(jumlah_klip) dari $N terkumpul, render tetap jalan"
+              ambil_output
+              break
             fi
             PERCOBAAN=$((PERCOBAAN + 1))
             if [ "$PERCOBAAN" -gt $((N + 3)) ]; then
-              echo "Terlalu banyak percobaan kernel. Klip terkumpul: $(jumlah_klip) dari $N." >&2
-              exit 1
+              echo "Terlalu banyak percobaan kernel. Klip terkumpul: $(jumlah_klip) dari $N. Render lanjut dengan yang ada."
+              break
             fi
 
             pilih_batch "$BATCH" > /tmp/scenes_batch.json
@@ -246,7 +247,7 @@ jobs:
               exit 1
             fi
 
-            BATAS_KIRIM=$(( $(date +%s) + 1200 ))
+            BATAS_KIRIM=$(( $(date +%s) + 2700 ))
             while :; do
               OUT=$(kaggle kernels status farhanrofiq/wan22-klip 2>&1 || true)
               echo "$OUT"
@@ -265,7 +266,7 @@ jobs:
                 break
               fi
               if [ "$(date +%s)" -ge "$BATAS_KIRIM" ]; then
-                echo "Kernel lewat 20 menit. Klip yang sudah jadi tetap dipakai."
+                echo "Kernel lewat 45 menit. Klip yang sudah jadi tetap dipakai."
                 break
               fi
               sleep 20
@@ -316,6 +317,15 @@ jobs:
           python -m studio render \
             --job "${{ steps.param.outputs.job_id }}" \
             --format "${{ steps.param.outputs.format }}"
+
+      - name: Simpan klip sebagai cadangan
+        if: always() && steps.klip.outputs.skip_render != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: clips-${{ steps.param.outputs.job_id }}
+          path: clips/${{ steps.param.outputs.job_id }}/*.mp4
+          if-no-files-found: warn
+          retention-days: 14
 
       - name: Unggah hasil sebagai artifact
         if: steps.klip.outputs.skip_render != 'true'
