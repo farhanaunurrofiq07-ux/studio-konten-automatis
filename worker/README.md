@@ -217,8 +217,20 @@ CLOUDFLARE_API_TOKEN=<token deploy> CLOUDFLARE_ACCOUNT_ID=<account> \
 ```
 
 Worker membacanya saat menjawab dan menggabungkannya ke system prompt agent.
-Deploy worker tetap satu perintah (`wrangler deploy`). Lihat aturan yang dipakai
-dari grup: `/skill penulis` (atau Orchestrator, Analis, Render) — maksimal 6 baris.
+Deploy worker tetap satu perintah (`wrangler deploy`).
+
+Lihat aturan dari Telegram (chat pribadi atau grup):
+
+- `/skill` — daftar keempat agent: ada atau belum diunggah, panjang isi dalam
+  karakter, dan baris isi pertamanya.
+- `/skill penulis` (atau Orchestrator, Analis, Render) — isi **lengkap**.
+  Bila lebih dari 3.800 karakter, jawaban dipotong rapi di batas baris atau
+  kalimat menjadi maksimal 3 pesan, dengan penanda `(1/3)`.
+- Bentuk `@bot` juga diterima: `/skill@Kuahcilok_bot penulis`.
+
+Menu perintah Telegram (`setMyCommands`) dipasang otomatis sekali saat worker
+diakses: status, skill, klip, setuju, stop, memori, peringatan. Penandanya
+disimpan di KV `cmd:set`, jadi Telegram tidak dipanggil di tiap pesan.
 
 Aturan khusus: Penulis dan Render wajib menulis satu scene = satu kalimat narasi
 + satu prompt visual yang cocok. Prompt visual bahasa Inggris untuk Wan 2.2 dan

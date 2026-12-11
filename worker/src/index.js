@@ -222,6 +222,37 @@ function kirim(env, chatId, text, threadId = null, keyboard = null) {
   return tg(env, "sendMessage", payload);
 }
 
+// Menu perintah di Telegram (tombol "/" di kolom tulis). Didaftarkan sekali,
+// ditandai KV `cmd:set`, supaya tidak memanggil Telegram di tiap pesan.
+const PERINTAH_MENU = [
+  { command: "status", description: "3 run produksi terakhir dan status job" },
+  { command: "skill", description: "Lihat aturan kerja tiap agent" },
+  { command: "klip", description: "Buat klip untuk job terakhir" },
+  { command: "setuju", description: "Setujui dan render job" },
+  { command: "stop", description: "Hentikan rantai agent" },
+  { command: "memori", description: "Lihat memori agent" },
+  { command: "peringatan", description: "Lihat catatan penting dan penolakan" },
+];
+
+async function pastikanPerintah(env) {
+  if (!env.STATE) return null;
+  try {
+    if (await env.STATE.get("cmd:set")) return null;
+  } catch {
+    return null;
+  }
+  const hasil = await tg(env, "setMyCommands", { commands: PERINTAH_MENU });
+  if (hasil && hasil.ok) {
+    try {
+      await env.STATE.put("cmd:set", new Date().toISOString());
+    } catch {}
+    console.log("MENU_PERINTAH dipasang", PERINTAH_MENU.length, "perintah");
+  } else {
+    console.log("MENU_PERINTAH gagal", (hasil && hasil.description) || "-");
+  }
+  return hasil;
+}
+
 /** Tombol Setuju + Buat klip. Tanpa job_id hanya Buat klip (pakai job terakhir KV). */
 function tombolJob(jobId = "") {
   const baris = [{ text: "Buat klip", callback_data: `buat-klip:${jobId || ""}` }];
@@ -433,6 +464,52 @@ async function bacaSkill(env, agent) {
   } catch {
     return "";
   }
+}
+
+/** Baris isi pertama skill (bukan judul), untuk ringkasan di daftar /skill. */
+function barisIsiSkill(isi) {
+  const baris = String(isi || "")
+    .split(/\n+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const isiBaris = baris.find((s) => !s.startsWith("#")) || baris[0] || "";
+  return satuBaris(isiBaris, 70);
+}
+
+/** Potong di batas yang rapi: paragraf, lalu baris, lalu kalimat, lalu kata. */
+function potongRapi(teks, target) {
+  const calon = teks.slice(0, Math.min(target, teks.length));
+  const paragraf = calon.lastIndexOf("\n\n");
+  if (paragraf > calon.length * 0.5) return calon.slice(0, paragraf + 1);
+  const barisBaru = calon.lastIndexOf("\n");
+  if (barisBaru > calon.length * 0.5) return calon.slice(0, barisBaru + 1);
+  const titik = calon.lastIndexOf(". ");
+  if (titik > calon.length * 0.5) return calon.slice(0, titik + 2);
+  const spasi = calon.lastIndexOf(" ");
+  if (spasi > calon.length * 0.5) return calon.slice(0, spasi + 1);
+  return calon;
+}
+
+/** Pecah skill panjang jadi maksimal 3 pesan, masing-masing di bawah 3.800 karakter. */
+function pecahSkill(isi) {
+  const teks = String(isi || "").trim();
+  if (!teks) return [];
+  const MAKS_PESAN = 3800;
+  const MAKS_BAGIAN = 3;
+  if (teks.length <= MAKS_PESAN) return [teks];
+  const target = Math.min(MAKS_PESAN, Math.ceil(teks.length / MAKS_BAGIAN));
+  const bagian = [];
+  let sisa = teks;
+  while (sisa) {
+    if (sisa.length <= target || bagian.length === MAKS_BAGIAN - 1) {
+      bagian.push(sisa);
+      break;
+    }
+    const satu = potongRapi(sisa, target);
+    bagian.push(satu);
+    sisa = sisa.slice(satu.length).replace(/^\n+/, "");
+  }
+  return bagian.map((s) => s.trim()).filter(Boolean);
 }
 
 // --- Memori jangka panjang ------------------------------------------------
@@ -1295,6 +1372,10 @@ async function handleWebhook(request, env, jalur, ctx) {
     return json({ ok: false, error: "bad json" }, 400);
   }
 
+  // Daftarkan menu perintah sekali saja (ditandai KV cmd:set).
+  if (ctx && typeof ctx.waitUntil === "function") ctx.waitUntil(pastikanPerintah(env));
+  else await pastikanPerintah(env);
+
   const callback = update.callback_query;
   const message = update.message || update.edited_message;
   const pemilik = String(env.TELEGRAM_CHAT_ID || "");
@@ -1509,6 +1590,8 @@ const BANTUAN = [
   "/ingat <teks> - simpan catatan ke memori agent (pakai 'user' di depan untuk catatan tentang Farhan)",
   "/memori <agent> - lihat memori agent",
   "/lupamemori <agent> - hapus memori agent",
+  "/skill - daftar aturan kerja agent (lengkap: /skill penulis)",
+  "/peringatan - catatan penting dan penolakan terakhir",
   "",
   "Tombol Setuju memicu render di GitHub Actions, jadi laptop boleh mati.",
 ].join("\n");
@@ -1523,7 +1606,7 @@ const BANTUAN_GRUP = [
   "Ganti nama panggilanmu sendiri: /alias riset = analis  (lihat: /panggilan, hapus: /hapusalias riset)",
   "Pasang agent ke topic ini: /pakai analis (atau Orchestrator/Penulis/Render)",
   "Hapus ingatan percakapan di topic ini: /lupakan",
-  "Lihat aturan kerja agent: /skill penulis (atau Orchestrator/Analis/Render)",
+  "Lihat aturan kerja agent: /skill (daftar semua) atau /skill penulis (isi lengkap)",
   "Memori: /ingat <teks> (tambah 'user' untuk catatan tentang Farhan), /memori penulis, /lupamemori penulis",
   "Buat klip: tombol 'Buat klip' di rencana, atau /klip <job_id> (tambah 'kualitas' untuk mode lambat)",
   "Rantai agent jalan otomatis: tulis perintah tanpa awalan. Stop: /stop. Lanjut: lanjut",
@@ -1692,11 +1775,43 @@ async function onMessageGrup(env, message, chatId, ctx = null) {
     return;
   }
 
+  // --- Perhatian: catatan penting dan penolakan terakhir -------------------
+  if (/^\/peringatan(?:@\w+)?\s*$/i.test(teks)) {
+    let isi = "";
+    try {
+      if (env.STATE) isi = (await env.STATE.get("mem:shared")) || "";
+    } catch {}
+    const baris = isi.split("\n").filter((s) => s.trim()).slice(-8);
+    const pesan = baris.length
+      ? `Peringatan terakhir:\n${baris.join("\n")}`
+      : "Belum ada peringatan tercatat.";
+    await balasAgent(env, chatId, threadId, "Orchestrator", pesan, entri);
+    await catatLog(env, entri);
+    return;
+  }
+
   // --- Tampilkan aturan kerja agent ---------------------------------------
-  // /skill penulis  -> 5 baris pertama aturan + 1 baris judul.
-  const mSkill = teks.match(/^\/skill\s+(@?\S+)\s*$/i);
+  // /skill              -> daftar 4 agent + status di KV + panjang isi
+  // /skill penulis      -> isi lengkap (maksimal 3 pesan bila panjang)
+  // /skill@Kuahcilok_bot penulis -> bentuk yang sama
+  const mSkill = teks.match(/^\/skill(?:@\w+)?(?:\s+(@?\S+))?\s*$/i);
   if (mSkill) {
-    const nama = NAMA_AGENT.find((a) => a.toLowerCase() === normalAlias(mSkill[1]));
+    const diminta = mSkill[1] || "";
+    if (!diminta) {
+      const baris = ["Aturan kerja agent:"];
+      for (const namaAgent of NAMA_AGENT) {
+        const isiAgent = await bacaSkill(env, namaAgent);
+        if (!isiAgent) baris.push(`- ${namaAgent} — belum diunggah`);
+        else {
+          baris.push(`- ${namaAgent} — ada, ${isiAgent.length} karakter — "${barisIsiSkill(isiAgent)}"`);
+        }
+      }
+      baris.push("", "Lihat lengkap: /skill penulis");
+      await balasAgent(env, chatId, threadId, "Orchestrator", baris.join("\n"), entri);
+      await catatLog(env, entri);
+      return;
+    }
+    const nama = NAMA_AGENT.find((a) => a.toLowerCase() === normalAlias(diminta));
     if (!nama) {
       await balasAgent(env, chatId, threadId, "Orchestrator", "Pilih agent: Orchestrator, Analis, Penulis, atau Render.\nContoh: /skill penulis", entri);
       await catatLog(env, entri);
@@ -1708,12 +1823,21 @@ async function onMessageGrup(env, message, chatId, ctx = null) {
       await catatLog(env, entri);
       return;
     }
-    const baris = isi
-      .split(/\n+/)
-      .map((s) => s.trim())
-      .filter((s) => s && !s.startsWith("#"))
-      .slice(0, 5);
-    await balasAgent(env, chatId, threadId, nama, `Aturan ${nama} (ringkas):\n${baris.join("\n")}`, entri);
+    const bagian = pecahSkill(isi);
+    for (let i = 0; i < bagian.length; i += 1) {
+      const kepala =
+        bagian.length > 1
+          ? `Aturan ${nama} (${i + 1}/${bagian.length}):\n`
+          : `Aturan ${nama}:\n`;
+      await balasAgent(
+        env,
+        chatId,
+        threadId,
+        nama,
+        `${kepala}${bagian[i]}`,
+        i === 0 ? entri : null,
+      );
+    }
     await catatLog(env, entri);
     return;
   }
