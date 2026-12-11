@@ -51,7 +51,7 @@ jobs:
   render:
     name: Render dan kirim
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 150
     steps:
       - name: Ambil kode
         uses: actions/checkout@v4
@@ -101,18 +101,13 @@ jobs:
           echo "format=$FORMAT" >> "$GITHUB_OUTPUT"
           echo "mode=$MODE" >> "$GITHUB_OUTPUT"
 
-      - name: Buat klip per scene di Kaggle
+      - name: Buat klip di Kaggle (satu kernel, rantai frame)
         id: klip
         env:
           KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
           KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
-          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           JOB_ID: ${{ steps.param.outputs.job_id }}
           MODE_KLIP: ${{ steps.param.outputs.mode }}
         run: |
@@ -135,9 +130,7 @@ jobs:
           print("kaggle.json siap, isi tidak dicetak")
           PY
 
-          kabar() {
-            python -m studio kabar --teks "$1" || echo "kabar gagal, lanjut"
-          }
+          kabar() { python -m studio kabar --teks "$1" || echo "kabar gagal, lanjut"; }
 
           if [ ! -f "jobs/$JOB_ID/job.json" ]; then
             echo "Job $JOB_ID tidak ada di repo (jobs/$JOB_ID/job.json)." >&2
@@ -148,44 +141,28 @@ jobs:
           MODE="${MODE_KLIP:-cepat}"
           if [ "$MODE" != "cepat" ] && [ "$MODE" != "kualitas" ]; then MODE=cepat; fi
           if [ "$MODE" = "kualitas" ]; then
-            echo "Mode kualitas diturunkan ke cepat dulu sampai 1 video utuh terkirim."
+            echo "Mode kualitas ditahan, pakai cepat dulu sampai 1 video utuh terkirim."
             MODE=cepat
           fi
           python -m studio set-mode --job "$JOB_ID" --mode "$MODE" || true
-
           mkdir -p "clips/$JOB_ID"
-          # Satu scene = satu kernel (slug <job>-s1..s6), paralel maks 6,
-          # tunggu maks 12 menit per scene, maks 2 percobaan per scene.
-          # Resume: klip >10 KB yang sudah ada dilewati skrip.
-          # Bukti Telegram dikirim skrip secepat scene pertama jadi.
-          python kaggle/per_scene.py \
-            --job "$JOB_ID" \
-            --username "$KAGGLE_USERNAME" \
-            --mode "$MODE" \
-            --paralel 6 \
-            --percobaan 2 \
-            --batas-detik 720 \
-            --ruang "clips/$JOB_ID"
+
+          # SATU kernel untuk semua scene (slug tetap farhanrofiq/wan22-klip).
+          # Rantai frame: frame terakhir scene N jadi start_image scene N+1.
+          # Pembersih memori antar klip di dalam kernel. Batas 15 menit/klip, 2 jam total.
+          # Bukti dikirim per klip oleh skrip. Jangan pakai slug per-scene.
+          python kaggle/run_one_kernel.py --job "$JOB_ID" --mode "$MODE" --batas-total-detik 7200
           STATUS=$?
 
           JUMLAH=$(find "clips/$JOB_ID" -name '*.mp4' -size +10k | wc -l)
           TOTAL_SCENE=$(python -m studio scenes --job "$JOB_ID" --limit 0 | python -c "import json,sys; print(len(json.load(sys.stdin)))" 2>/dev/null || echo "?")
           echo "Klip terkumpul: $JUMLAH dari $TOTAL_SCENE scene. Status skrip: $STATUS"
-
           if [ "$JUMLAH" -eq 0 ]; then
-            echo "Tidak ada klip sama sekali. Lihat pesan Telegram per scene untuk sebab asli." >&2
-            kabar "Render job $JOB_ID: 0 klip jadi. Penyebab per scene sudah dikirim di pesan sebelumnya."
+            echo "Tidak ada klip sama sekali." >&2
             exit 1
           fi
-          if [ "$JUMLAH" -lt "$TOTAL_SCENE" ]; then
-            kabar "Render job $JOB_ID: klip sebagian $JUMLAH dari $TOTAL_SCENE. Render tetap jalan dengan yang ada. Scene gagal disebut di pesan sebelumnya."
-          fi
-
-          python -m studio attach-clips --job "$JOB_ID" --folder "clips/$JOB_ID" --limit 0 || {
-            echo "attach-clips gagal." >&2
-            exit 1
-          }
-          kabar "Render: $JUMLAH klip selesai, siap render video."
+          python -m studio attach-clips --job "$JOB_ID" --folder "clips/$JOB_ID" --limit 0 || exit 1
+          kabar "Render: $JUMLAH klip siap, mulai render video."
 
       - name: Cek klip asli
         if: steps.klip.outputs.skip_render != 'true'

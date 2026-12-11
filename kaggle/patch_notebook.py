@@ -25,7 +25,7 @@ LORA_REPO = "Perflow-Shuai/LongLive-LoRA-Wan2.2-TI2V-5B-nonAR-DMD-main-RGS3-iter
 LORA_FILE = "adapter_model.safetensors"
 MODE_CEPAT = {
     "steps": 8,
-    "num_frames": 81,
+    "num_frames": 121,
     "guidance": 3.5,
     "width": 480,
     "height": 832,
@@ -60,6 +60,9 @@ def sel_konfigurasi(mode: str) -> str:
             f'CFG["height"] = {nilai["height"]}\n'
             f'CFG["lora_repo"] = "{LORA_REPO}"\n'
             f'CFG["lora_file"] = "{LORA_FILE}"\n'
+            'CFG["chain"] = True\n'
+            'CFG["clip_limit_sec"] = 900\n'
+            'CFG["session_limit_sec"] = 7200\n'
             'print("mode cepat:", CFG["steps"], "steps,", CFG["num_frames"], "frame", CFG["width"], "x", CFG["height"])'
         )
     nilai = MODE_KUALITAS
@@ -70,8 +73,125 @@ def sel_konfigurasi(mode: str) -> str:
         f'CFG["guidance"] = {nilai["guidance"]}\n'
         f'CFG["width"] = {nilai["width"]}\n'
         f'CFG["height"] = {nilai["height"]}\n'
+        'CFG["chain"] = True\n'
+        'CFG["clip_limit_sec"] = 900\n'
+        'CFG["session_limit_sec"] = 7200\n'
         'print("mode kualitas:", CFG["steps"], "steps,", CFG["num_frames"], "frame", CFG["width"], "x", CFG["height"])'
     )
+
+
+SEL_RANTAI = '''
+# --- Rantai frame + bersihkan memori antar klip (dari patch_notebook.py) ---
+import gc as _gc
+import json as _json
+
+def _bersih(pipe=None):
+    _gc.collect()
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
+        try:
+            torch.cuda.synchronize()
+        except Exception:
+            pass
+    for _pp in (pipe, pipe_t2v):
+        if _pp is None:
+            continue
+        try:
+            _pp.to("cpu")
+        except Exception:
+            pass
+    _gc.collect()
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
+
+def _pindah_gpu(pipe):
+    try:
+        pipe.to("cuda")
+    except Exception:
+        try:
+            pipe.enable_model_cpu_offload()
+        except Exception:
+            pass
+    _gc.collect()
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
+    return pipe
+'''
+
+
+LOOP_RANTAI = """
+hasil = []
+gagal = []
+catatan_waktu = []
+_sesi_mulai = time.time()
+BatasSesi = float(CFG.get("session_limit_sec", 7200))
+BatasKlip = float(CFG.get("clip_limit_sec", 900))
+rantai_aktif = bool(CFG.get("chain"))
+_rantai_png = out / "_chain_last.png"
+
+for _urutan, (_, shot) in enumerate(shots.iterrows()):
+    sid = str(shot["id"])
+    dest = out / f"{sid}.mp4"
+    if dest.exists() and dest.stat().st_size > 10000:
+        print("lewati (sudah ada)", dest.name, dest.stat().st_size)
+        hasil.append(str(dest))
+        catatan_waktu.append({"id": sid, "status": "skip", "ukuran": dest.stat().st_size})
+        continue
+    if time.time() - _sesi_mulai > BatasSesi:
+        print("STOP sesi lewat 2 jam, scene", sid, "ditunda")
+        gagal.append({"id": sid, "error": "sesi kernel lewat batas 2 jam"})
+        catatan_waktu.append({"id": sid, "status": "skip_batas_sesi"})
+        break
+    shot_dipakai = shot.copy() if hasattr(shot, "copy") else dict(shot)
+    if rantai_aktif and _rantai_png.exists() and not str(shot_dipakai.get("start_image", "")).strip():
+        shot_dipakai["start_image"] = str(_rantai_png)
+        print("rantai:", sid, "mulai dari frame terakhir")
+    mulai = time.time()
+    frames = None
+    try:
+        print("mulai", sid)
+        _bersih()
+        _pindah_gpu(pipe_t2v)
+        try:
+            frames = buat_klip(shot_dipakai)
+        except TypeError as exc:
+            if "fps" not in str(exc):
+                raise
+            print("pipeline tidak menerima fps, ulangi tanpa fps")
+            CFG["_no_fps"] = True
+            frames = buat_klip(shot_dipakai)
+        dur = time.time() - mulai
+        export_to_video(frames, str(dest), fps=CFG["fps"])
+        ukuran = dest.stat().st_size if dest.exists() else 0
+        status = "jadi" if dur <= BatasKlip else "lewat_batas"
+        print(sid, round(dur), "detik", status, "->", dest, ukuran, "byte")
+        if ukuran > 10000:
+            hasil.append(str(dest))
+            catatan_waktu.append({"id": sid, "status": status, "detik": round(dur, 1), "ukuran": ukuran})
+            if dur > BatasKlip:
+                gagal.append({"id": sid, "error": "lewat batas 15 menit (" + str(round(dur)) + " detik), file tetap disimpan"})
+            if rantai_aktif and frames:
+                try:
+                    frames[-1].save(str(_rantai_png))
+                    print("rantai: frame terakhir", sid, "disimpan")
+                except Exception as _e:
+                    print("rantai gagal simpan frame:", repr(_e)[:200])
+        else:
+            gagal.append({"id": sid, "error": "file hasil kecil/kosong (" + str(ukuran) + " byte)"})
+            catatan_waktu.append({"id": sid, "status": "gagal", "detik": round(dur, 1), "ukuran": ukuran})
+    except Exception as e:
+        print("GAGAL", sid, repr(e)[:500])
+        gagal.append({"id": sid, "error": repr(e)[:500]})
+        catatan_waktu.append({"id": sid, "status": "gagal", "detik": round(time.time()-mulai, 1)})
+    finally:
+        frames = None
+        _bersih()
+
+(out / "timing.json").write_text(_json.dumps({"mode": CFG.get("mode"), "steps": CFG.get("steps"), "num_frames": CFG.get("num_frames"), "jadi": hasil, "gagal": gagal, "klip": catatan_waktu, "total_detik": round(time.time() - _sesi_mulai, 1)}, indent=2), encoding="utf-8")
+print(len(hasil), "klip siap di folder", out.resolve())
+print("gagal:", gagal)
+print("total waktu sesi:", round(time.time() - _sesi_mulai), "detik")
+"""
 
 
 SEL_LORA = '''
@@ -181,44 +301,21 @@ def main() -> int:
             patched["lora"] = patched.get("lora", 0) + 1
             continue
 
-        # 1d. Catat waktu per klip ke timing.json supaya bisa dibandingkan.
+        # 1d. Rantai frame + pembersih memori + batas waktu + timing.
         if "hasil = []" in text and "buat_klip(shot)" in text:
-            text = text.replace("hasil = []", "hasil = []\ncatatan_waktu = []", 1)
-            text = text.replace(
-                "        hasil.append(str(dest))\n    except Exception as e:",
-                "        hasil.append(str(dest))\n"
-                "        catatan_waktu.append({\"id\": shot[\"id\"], \"detik\": round(time.time()-mulai, 1), \"mode\": CFG.get(\"mode\", \"cepat\")})\n"
-                "    except Exception as e:",
-            )
-            text = text.replace(
-                'print(f"{len(hasil)} klip siap di folder {out.resolve()}")',
-                'import json as _json\n'
-                '(out / "timing.json").write_text(_json.dumps({"mode": CFG.get("mode"), "steps": CFG["steps"], "num_frames": CFG["num_frames"], "klip": catatan_waktu}, indent=2))\n'
-                'print(f"{len(hasil)} klip siap di folder {out.resolve()}")',
-            )
-            # fps tidak diterima semua versi pipeline: pakai fallback yang sama.
             text = text.replace(
                 '        num_frames=CFG["num_frames"], fps=CFG["fps"],\n',
                 '        num_frames=CFG["num_frames"],\n',
             )
-            text = text.replace(
-                '    if shot["start_image"].strip():',
-                '    if not CFG.get("_no_fps"):\n        kw["fps"] = CFG["fps"]\n'
-                '    if shot["start_image"].strip():',
-            )
-            text = text.replace(
-                "        frames = buat_klip(shot)\n",
-                "        try:\n"
-                "            frames = buat_klip(shot)\n"
-                "        except TypeError as exc:\n"
-                '            if "fps" not in str(exc):\n'
-                "                raise\n"
-                '            print("pipeline tidak menerima fps, ulangi tanpa fps")\n'
-                '            CFG["_no_fps"] = True\n'
-                "            frames = buat_klip(shot)\n",
-            )
+            loop_baru = LOOP_RANTAI
+            text = SEL_RANTAI + "\n" + text
+            # Ganti seluruh loop lama perlahan: pakai penanda awal/akhir.
+            awal = text.index("hasil = []")
+            akhir_tanda = 'print(f"{len(hasil)} klip siap di folder {out.resolve()}")'
+            akhir = text.index(akhir_tanda) + len(akhir_tanda)
+            text = text[:awal] + loop_baru.rstrip() + text[akhir:]
             cell["source"] = text.splitlines(keepends=True)
-            patched["timing"] = patched.get("timing", 0) + 1
+            patched["rantai"] = patched.get("rantai", 0) + 1
             continue
 
         # 2. fps hanya dikirim kalau pipeline menerimanya.
