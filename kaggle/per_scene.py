@@ -132,19 +132,31 @@ def push_kernel(slug: str, folder: Path) -> tuple[bool, str]:
 
 
 def tunggu_kernel(slug: str, batas_detik: int) -> tuple[str, str]:
-    """Tunggu maks batas_detik. Kembali (status, pesan)."""
+    """Tunggu maks batas_detik. Kembali (status, pesan).
+
+    Sesudah push, Kaggle kadang balas 404 beberapa detik karena sesi kernel
+    belum tercatat. Itu BUKAN error kernel: anggap QUEUED dan terus tunggu.
+    """
     mulai = time.time()
     terakhir = "QUEUED"
     while True:
         st = status_kernel(slug)
-        terakhir = st
         low = st.lower()
-        if low == "complete":
-            return "COMPLETE", "kernel selesai"
-        if any(k in low for k in ("error", "cancel", "dead", "fail")):
-            return "ERROR", f"status kernel {terakhir}\n{log_terakhir(slug)}"
-        if "quota" in low or "maximum" in low or "exceeded" in low:
-            return "QUOTA", st
+        if low.startswith("gagal cek status"):
+            if re.search(r"404|not found|permission|denied", low):
+                terakhir = "QUEUED (sesi belum tercatat di Kaggle)"
+            else:
+                terakhir = st
+        else:
+            terakhir = st
+            if low == "complete":
+                return "COMPLETE", "kernel selesai"
+            if any(k in low for k in ("error", "cancel", "dead")):
+                return "ERROR", f"status kernel {terakhir}\n{log_terakhir(slug)}"
+            if "fail" in low and "gagal cek" not in low:
+                return "ERROR", f"status kernel {terakhir}\n{log_terakhir(slug)}"
+            if "quota" in low or "maximum" in low or "exceeded" in low:
+                return "QUOTA", st
         if time.time() - mulai > batas_detik:
             return "TIMEOUT", (
                 f"belum selesai dalam {batas_detik // 60} menit "
