@@ -1,0 +1,89 @@
+{
+  "id": "2026-12-11-7bb64d",
+  "topic": "Cara membersihkan kipas angin tanpa bongkar total",
+  "status": "scripted",
+  "updated_at": "2026-12-11T13:01:28+07:00",
+  "created_at": "2026-12-11T13:01:21+07:00",
+  "history": [
+    {
+      "at": "2026-12-11T13:01:28+07:00",
+      "status": "scripted",
+      "note": "provider teks: gemini"
+    }
+  ],
+  "script": {
+    "scenes": [
+      {
+        "narasi": "Kipas angin berdebu bikin bersin? Gak perlu dibongkar kok, ini triknya!",
+        "prompt": "Close-up of a very dusty black electric fan in a bright living room, camera slowly zooms in, natural daylight."
+      },
+      {
+        "narasi": "Campur air hangat, sabun cuci piring, dan sedikit cuka di botol semprot.",
+        "prompt": "A person mixing liquid soap and vinegar into a spray bottle on a wooden table, soft focus background, cinematic lighting, medium shot."
+      },
+      {
+        "narasi": "Semprotkan larutan tadi ke seluruh bagian baling-baling dan kerangkanya.",
+        "prompt": "Close-up of a hand spraying cleaning liquid onto the blades of a standing fan, water droplets visible, side view, bright indoor light."
+      },
+      {
+        "narasi": "Ambil plastik besar, lalu bungkus seluruh kepala kipas dengan rapat.",
+        "prompt": "A person wrapping a large transparent plastic bag over the head of a standing fan, medium shot, bright room, steady camera."
+      },
+      {
+        "narasi": "Nyalakan kipas di kecepatan maksimal selama lima menit saja.",
+        "prompt": "Close-up of a fan spinning rapidly inside a clear plastic bag, vibrating motion, low angle, bright studio lighting."
+      },
+      {
+        "narasi": "Lihat deh, debu rontok di plastik dan kipas langsung kinclong lagi!",
+        "prompt": "A hand removing the plastic bag to reveal a shiny clean fan, sparkling reflections, wide shot, natural morning light."
+      }
+    ],
+    "title": "Trik Bersihkan Kipas Tanpa Bongkar",
+    "hook": "Kipas angin berdebu bikin bersin? Gak perlu dibongkar kok, ini triknya!",
+    "lines": [
+      "Kipas angin berdebu bikin bersin? Gak perlu dibongkar kok, ini triknya!",
+      "Campur air hangat, sabun cuci piring, dan sedikit cuka di botol semprot.",
+      "Semprotkan larutan tadi ke seluruh bagian baling-baling dan kerangkanya.",
+      "Ambil plastik besar, lalu bungkus seluruh kepala kipas dengan rapat.",
+      "Nyalakan kipas di kecepatan maksimal selama lima menit saja.",
+      "Lihat deh, debu rontok di plastik dan kipas langsung kinclong lagi!"
+    ],
+    "description": "Cara praktis bersihkan debu kipas angin hanya dengan plastik dan cairan pembersih rumahan. Hemat waktu dan tenaga tanpa harus bongkar pasang kerangka kipas yang merepotkan.",
+    "hashtags": [
+      "tipsrumah",
+      "kebersihan",
+      "lifehacks",
+      "kipasangin",
+      "DIYIndonesia"
+    ],
+    "provider": "gemini",
+    "model": "gemini-3-flash-preview"
+  },
+  "scenes": [
+    {
+      "narasi": "Kipas angin berdebu bikin bersin? Gak perlu dibongkar kok, ini triknya!",
+      "prompt": "Close-up of a very dusty black electric fan in a bright living room, camera slowly zooms in, natural daylight."
+    },
+    {
+      "narasi": "Campur air hangat, sabun cuci piring, dan sedikit cuka di botol semprot.",
+      "prompt": "A person mixing liquid soap and vinegar into a spray bottle on a wooden table, soft focus background, cinematic lighting, medium shot."
+    },
+    {
+      "narasi": "Semprotkan larutan tadi ke seluruh bagian baling-baling dan kerangkanya.",
+      "prompt": "Close-up of a hand spraying cleaning liquid onto the blades of a standing fan, water droplets visible, side view, bright indoor light."
+    },
+    {
+      "narasi": "Ambil plastik besar, lalu bungkus seluruh kepala kipas dengan rapat.",
+      "prompt": "A person wrapping a large transparent plastic bag over the head of a standing fan, medium shot, bright room, steady camera."
+    },
+    {
+      "narasi": "Nyalakan kipas di kecepatan maksimal selama lima menit saja.",
+      "prompt": "Close-up of a fan spinning rapidly inside a clear plastic bag, vibrating motion, low angle, bright studio lighting."
+    },
+    {
+      "narasi": "Lihat deh, debu rontok di plastik dan kipas langsung kinclong lagi!",
+      "prompt": "A hand removing the plastic bag to reveal a shiny clean fan, sparkling reflections, wide shot, natural morning light."
+    }
+  ],
+  "mode": "cepat"
+}
