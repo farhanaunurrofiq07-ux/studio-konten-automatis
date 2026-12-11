@@ -133,7 +133,7 @@ def gemini_key() -> str:
 
 
 def gemini_model() -> str:
-    return env("GEMINI_MODEL", "gemini-4-carbon")
+    return env("GEMINI_MODEL", "gemini-3-flash-preview")
 
 
 def gemini_model_free() -> str:
@@ -183,16 +183,12 @@ def cloudflare_model_free() -> str:
 # Urutan model tiap provider: premium dulu, lalu free tier, lalu versi di bawahnya.
 MODEL_DEFAULTS: dict[str, list[str]] = {
     "gemini": [
-        "gemini-4-carbon",
-        "gemini-4-neon",
-        "gemini-4-hydrogen",
-        "gemini-3.8-flash",
+        "gemini-3-flash-preview",
         "gemini-3.5-flash-lite",
     ],
     "groq": ["openai/gpt-oss-120b", "openai/gpt-oss-20b"],
     "openrouter": [
         "meta-llama/llama-3.3-70b-instruct",
-        "google/gemini-4-hydrogen",
         "nvidia/nemotron-3-ultra-550b-a55b:free",
         "google/gemma-4-31b-it:free",
     ],

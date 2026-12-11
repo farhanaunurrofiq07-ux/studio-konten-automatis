@@ -31,15 +31,15 @@ SYSTEM_PROMPT = (
 USER_TEMPLATE = """Buat naskah video pendek vertikal tentang: {topic}
 
 Aturan:
-- 6 baris narasi, tiap baris maksimal 90 karakter, bahasa Indonesia santai dan jelas.
-- Setiap baris punya satu prompt visual bahasa Inggris yang COCOK dengan baris itu.
+- 6 baris narasi, tiap baris maksimal 90 karakter, bahasa Indonesia santai dan jelas. Naskah harus benar-benar membahas topik di atas, bukan kalimat umum.
+- Setiap baris punya satu prompt visual bahasa Inggris yang COCOK dengan baris itu. Tiap prompt harus berbeda dan menggambarkan aksi spesifik dari barisnya.
 - Prompt visual wajib menyebut subjek, aksi, latar, cahaya, dan kamera.
 - Prompt visual untuk model video Wan 2.2: satu subjek utama, gerak sederhana, tanpa teks di layar.
 - Dilarang membuat prompt yang tidak berhubungan dengan narasinya.
 - Judul maksimal 60 karakter.
 - Deskripsi 2 kalimat + 5 tagar.
 
-Balas JSON dengan kunci: title, hook, lines (array 6 string), scenes (array 6 objek {narasi, prompt}), description, hashtags (array string)."""
+Balas JSON dengan kunci: title, hook, lines (array 6 string), scenes (array 6 objek dengan keys narasi dan prompt), description, hashtags (array string)."""
 
 
 def _used(provider: str) -> int:
@@ -175,6 +175,16 @@ def models_for(provider: str) -> list[str]:
 
 
 # --- Lokal (tanpa internet) ----------------------------------------------
+_PROMPT_LOKAL = [
+    "close-up of a person looking at the camera with a surprised expression, bright kitchen, soft morning light, slow push-in, photorealistic",
+    "close-up of hands showing a simple object on a table, bright room, soft window light, static camera, photorealistic",
+    "medium shot of a person demonstrating the first step with their hands, tidy home background, soft daylight, slow pan right, photorealistic",
+    "close-up of hands doing the second step, clear simple action, bright room, soft window light, static camera, photorealistic",
+    "medium shot of a person doing the last step and smiling at the camera, bright home setting, soft daylight, slow push-in, photorealistic",
+    "close-up of a person holding an object toward the camera as a reminder, bright room, soft window light, static camera, photorealistic",
+]
+
+
 def _local(topic: str) -> dict[str, Any]:
     title = topic if len(topic) <= 60 else topic[:57] + "..."
     lines = [
@@ -186,14 +196,8 @@ def _local(topic: str) -> dict[str, Any]:
         f"Simpan video ini supaya tidak lupa soal {topic}.",
     ]
     scenes = [
-        {
-            "narasi": line,
-            "prompt": (
-                "A person in a bright Indonesian living room talking to the camera about "
-                f"{topic}, medium shot, soft window light, static camera, photorealistic"
-            ),
-        }
-        for line in lines
+        {"narasi": line, "prompt": _PROMPT_LOKAL[i % len(_PROMPT_LOKAL)]}
+        for i, line in enumerate(lines)
     ]
     return {
         "title": title,
@@ -235,6 +239,15 @@ def _normalize(data: dict[str, Any], topic: str, provider: str) -> dict[str, Any
     if not scenes:
         # Provider lama tidak mengirim scenes: pasangkan narasi dengan prompt kosong.
         scenes = [{"narasi": line, "prompt": ""} for line in lines]
+    # Prompt kosong atau duplikat: pakai prompt lokal yang beda tiap scene,
+    # bukan contoh charger yang tidak nyambung dengan topik.
+    seen: set[str] = set()
+    for idx, scene in enumerate(scenes):
+        key = " ".join(scene.get("prompt", "").lower().split())
+        if not scene.get("prompt") or key in seen:
+            scene["prompt"] = _PROMPT_LOKAL[idx % len(_PROMPT_LOKAL)]
+            key = scene["prompt"]
+        seen.add(key)
     hashtags = data.get("hashtags") or []
     result = {
         "scenes": scenes,

@@ -24,14 +24,18 @@ NEGATIVE = (
 LORA_REPO = "Perflow-Shuai/LongLive-LoRA-Wan2.2-TI2V-5B-nonAR-DMD-main-RGS3-iter1000"
 LORA_FILE = "adapter_model.safetensors"
 MODE_CEPAT = {
-    "steps": 4,
+    "steps": 8,
     "num_frames": 81,
-    "guidance": 1.0,
+    "guidance": 3.5,
+    "width": 576,
+    "height": 1024,
 }
 MODE_KUALITAS = {
     "steps": 30,
     "num_frames": 121,
     "guidance": 5.0,
+    "width": 704,
+    "height": 1280,
 }
 
 # Dipakai hanya bila dipanggil tanpa --scenes (uji manual).
@@ -52,9 +56,11 @@ def sel_konfigurasi(mode: str) -> str:
             f'CFG["steps"] = {nilai["steps"]}\n'
             f'CFG["num_frames"] = {nilai["num_frames"]}\n'
             f'CFG["guidance"] = {nilai["guidance"]}\n'
+            f'CFG["width"] = {nilai["width"]}\n'
+            f'CFG["height"] = {nilai["height"]}\n'
             f'CFG["lora_repo"] = "{LORA_REPO}"\n'
             f'CFG["lora_file"] = "{LORA_FILE}"\n'
-            'print("mode cepat:", CFG["steps"], "steps,", CFG["num_frames"], "frame")'
+            'print("mode cepat:", CFG["steps"], "steps,", CFG["num_frames"], "frame", CFG["width"], "x", CFG["height"])'
         )
     nilai = MODE_KUALITAS
     return (
@@ -62,7 +68,9 @@ def sel_konfigurasi(mode: str) -> str:
         f'CFG["steps"] = {nilai["steps"]}\n'
         f'CFG["num_frames"] = {nilai["num_frames"]}\n'
         f'CFG["guidance"] = {nilai["guidance"]}\n'
-        'print("mode kualitas:", CFG["steps"], "steps,", CFG["num_frames"], "frame")'
+        f'CFG["width"] = {nilai["width"]}\n'
+        f'CFG["height"] = {nilai["height"]}\n'
+        'print("mode kualitas:", CFG["steps"], "steps,", CFG["num_frames"], "frame", CFG["width"], "x", CFG["height"])'
     )
 
 
@@ -86,10 +94,10 @@ if CFG.get("mode") == "cepat":
     except Exception as exc:
         print("LoRA cepat GAGAL:", repr(exc)[:300])
         CFG["mode"] = "kualitas"
-        CFG["steps"] = 30
-        CFG["num_frames"] = 121
+        CFG["steps"] = 20
+        CFG["num_frames"] = 81
         CFG["guidance"] = 5.0
-        print("jatuh ke mode kualitas: 30 steps tanpa LoRA")
+        print("jatuh ke 20 steps tanpa LoRA")
 '''
 
 
