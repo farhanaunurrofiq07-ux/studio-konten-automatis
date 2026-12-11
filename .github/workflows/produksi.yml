@@ -101,7 +101,7 @@ jobs:
           echo "format=$FORMAT" >> "$GITHUB_OUTPUT"
           echo "mode=$MODE" >> "$GITHUB_OUTPUT"
 
-      - name: Buat klip di Kaggle
+      - name: Buat klip per scene di Kaggle
         id: klip
         env:
           KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
@@ -113,18 +113,14 @@ jobs:
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          INPUT_SCENES: ${{ inputs.scenes }}
-          INPUT_REUSE: ${{ inputs.reuse }}
-          INPUT_BATCH: ${{ inputs.batch }}
-          INPUT_MODE: ${{ steps.param.outputs.mode }}
           JOB_ID: ${{ steps.param.outputs.job_id }}
+          MODE_KLIP: ${{ steps.param.outputs.mode }}
         run: |
-          set -euo pipefail
+          set -uo pipefail
           if [ -z "${KAGGLE_USERNAME:-}" ] || [ -z "${KAGGLE_KEY:-}" ]; then
             echo "Secret KAGGLE_USERNAME atau KAGGLE_KEY kosong." >&2
             exit 1
           fi
-          # Paket kaggle 2.x butuh six; sebagian image tidak membawanya.
           pip install -q kaggle six
           mkdir -p ~/.kaggle
           python - <<'PY'
@@ -143,157 +139,52 @@ jobs:
             python -m studio kabar --teks "$1" || echo "kabar gagal, lanjut"
           }
 
-          # Job harus ada di repo. Tanpa ini, python -m studio keluar dengan kode 2
-          # dan pesan yang tidak jelas.
           if [ ! -f "jobs/$JOB_ID/job.json" ]; then
             echo "Job $JOB_ID tidak ada di repo (jobs/$JOB_ID/job.json)." >&2
-            echo "Jalankan 'Rencana harian' dulu supaya job tersimpan." >&2
             kabar "Render: job $JOB_ID belum tersimpan di repo. Jalankan Rencana harian dulu." || true
             exit 1
           fi
 
-          MODE="${INPUT_MODE:-}"
-          if [ "$MODE" != "cepat" ] && [ "$MODE" != "kualitas" ]; then
-            MODE=$(python -m studio mode --job "$JOB_ID" 2>/dev/null || echo cepat)
-            echo "Mode dari job.json: $MODE"
+          MODE="${MODE_KLIP:-cepat}"
+          if [ "$MODE" != "cepat" ] && [ "$MODE" != "kualitas" ]; then MODE=cepat; fi
+          if [ "$MODE" = "kualitas" ]; then
+            echo "Mode kualitas diturunkan ke cepat dulu sampai 1 video utuh terkirim."
+            MODE=cepat
           fi
-          python -m studio set-mode --job "$JOB_ID" --mode "$MODE"
+          python -m studio set-mode --job "$JOB_ID" --mode "$MODE" || true
 
-          LIMIT="${INPUT_SCENES:-0}"
-          if ! [[ "$LIMIT" =~ ^[0-9]+$ ]]; then LIMIT=0; fi
-          python -m studio scenes --job "$JOB_ID" --limit "$LIMIT" > /tmp/scenes.json
-          python - <<'PY' > /tmp/scene_count.txt
-          import json
-          print(len(json.load(open('/tmp/scenes.json', encoding='utf-8'))))
-          PY
-          N=$(cat /tmp/scene_count.txt)
-          cp /tmp/scenes.json /tmp/scenes_all.json
           mkdir -p "clips/$JOB_ID"
+          # Satu scene = satu kernel (slug <job>-s1..s6), paralel maks 6,
+          # tunggu maks 12 menit per scene, maks 2 percobaan per scene.
+          # Resume: klip >10 KB yang sudah ada dilewati skrip.
+          # Bukti Telegram dikirim skrip secepat scene pertama jadi.
+          python kaggle/per_scene.py \
+            --job "$JOB_ID" \
+            --username "$KAGGLE_USERNAME" \
+            --mode "$MODE" \
+            --paralel 6 \
+            --percobaan 2 \
+            --batas-detik 720 \
+            --ruang "clips/$JOB_ID"
+          STATUS=$?
 
-          jumlah_klip() {
-            find "clips/$JOB_ID" -name '*.mp4' | wc -l
-          }
+          JUMLAH=$(find "clips/$JOB_ID" -name '*.mp4' -size +10k | wc -l)
+          TOTAL_SCENE=$(python -m studio scenes --job "$JOB_ID" --limit 0 | python -c "import json,sys; print(len(json.load(sys.stdin)))" 2>/dev/null || echo "?")
+          echo "Klip terkumpul: $JUMLAH dari $TOTAL_SCENE scene. Status skrip: $STATUS"
 
-          # Scene yang belum punya klip, sebanyak satu batch, dengan id aslinya.
-          pilih_batch() {
-            python - "$1" "clips/$JOB_ID" <<'PY'
-          import json, sys
-          from pathlib import Path
-
-          batch = int(sys.argv[1])
-          folder = Path(sys.argv[2])
-          scenes = json.load(open("/tmp/scenes_all.json", encoding="utf-8"))
-          sudah = {p.stem for p in folder.glob("*.mp4") if p.stat().st_size > 10_000}
-          sisa = []
-          for index, scene in enumerate(scenes, start=1):
-              sid = f"{index:03d}"
-              if sid in sudah:
-                  continue
-              sisa.append({"id": sid, **scene})
-          print(json.dumps(sisa[:batch], ensure_ascii=False))
-          PY
-          }
-
-          ambil_output() {
-            rm -rf /tmp/kaggle_out
-            mkdir -p /tmp/kaggle_out
-            kaggle kernels output farhanrofiq/wan22-klip -p /tmp/kaggle_out 2>&1 || true
-            if [ -d /tmp/kaggle_out/clips ]; then
-              cp -n /tmp/kaggle_out/clips/*.mp4 "clips/$JOB_ID/" 2>/dev/null || true
-              cp -n /tmp/kaggle_out/clips/timing.json "clips/$JOB_ID/" 2>/dev/null || true
-            fi
-          }
-
-          REUSE="${INPUT_REUSE:-0}"
-          BATCH="${INPUT_BATCH:-1}"
-          if ! [[ "$BATCH" =~ ^[1-9][0-9]*$ ]]; then BATCH=1; fi
-
-          if [ "$REUSE" = "1" ]; then
-            echo "Pakai output kernel Kaggle terakhir, tanpa push ulang dan tanpa GPU baru."
-            kabar "Render: memakai klip Kaggle terakhir untuk $N scene"
-            ambil_output
-          else
-          DEADLINE=$(( $(date +%s) + 4800 ))
-          PERCOBAAN=0
-          while [ "$(jumlah_klip)" -lt "$N" ]; do
-            if [ "$(date +%s)" -ge "$DEADLINE" ]; then
-              echo "Lewat batas waktu 80 menit. Klip terkumpul: $(jumlah_klip) dari $N. Render lanjut dengan yang ada."
-              kabar "Render: waktu habis, klip $(jumlah_klip) dari $N terkumpul, render tetap jalan"
-              ambil_output
-              break
-            fi
-            PERCOBAAN=$((PERCOBAAN + 1))
-            if [ "$PERCOBAAN" -gt $((N + 3)) ]; then
-              echo "Terlalu banyak percobaan kernel. Klip terkumpul: $(jumlah_klip) dari $N. Render lanjut dengan yang ada."
-              break
-            fi
-
-            pilih_batch "$BATCH" > /tmp/scenes_batch.json
-            JUMLAH_BATCH=$(python -c "import json;print(len(json.load(open('/tmp/scenes_batch.json'))))")
-            if [ "$JUMLAH_BATCH" -eq 0 ]; then break; fi
-
-            echo "Batch $PERCOBAAN: $JUMLAH_BATCH klip, sudah $(jumlah_klip) dari $N"
-            python kaggle/patch_notebook.py --scenes /tmp/scenes_batch.json --out kaggle/push --mode "$MODE"
-            kabar "Render: membuat $JUMLAH_BATCH klip, sudah $(jumlah_klip) dari $N"
-
-            if ! kaggle kernels push -p kaggle/push > /tmp/push.log 2>&1; then
-              cat /tmp/push.log
-              if grep -qiE 'quota|maximum|exceeded' /tmp/push.log; then
-                kabar "Render: kuota GPU Kaggle habis minggu ini, coba Sabtu"
-                echo "skip_render=true" >> "$GITHUB_OUTPUT"
-                exit 0
-              fi
-              echo "Kernel Kaggle gagal dikirim." >&2
-              exit 1
-            fi
-
-            BATAS_KIRIM=$(( $(date +%s) + 2700 ))
-            while :; do
-              OUT=$(kaggle kernels status farhanrofiq/wan22-klip 2>&1 || true)
-              echo "$OUT"
-              # Status CLI baru: "KernelWorkerStatus.COMPLETE"/"...ERROR"/"...CANCEL".
-              if echo "$OUT" | grep -qiE 'status "?([a-z.]*complete)'; then
-                break
-              fi
-              if echo "$OUT" | grep -qiE 'quota|maximum'; then
-                kabar "Render: kuota GPU Kaggle habis minggu ini, coba Sabtu"
-                echo "skip_render=true" >> "$GITHUB_OUTPUT"
-                exit 0
-              fi
-              if echo "$OUT" | grep -qiE 'status "?[a-z.]*(error|cancel|dead|fail)'; then
-                echo "Kernel Kaggle berhenti dengan error. Klip yang sudah jadi tetap dipakai."
-                kabar "Render: kernel Kaggle error, lanjut dengan sisa scene"
-                break
-              fi
-              if [ "$(date +%s)" -ge "$BATAS_KIRIM" ]; then
-                echo "Kernel lewat 45 menit. Klip yang sudah jadi tetap dipakai."
-                break
-              fi
-              sleep 20
-            done
-
-            ambil_output
-          done
-          fi
-
-          TIMING=$(find "clips/$JOB_ID" -name 'timing.json' | head -n 1)
-          if [ -n "$TIMING" ]; then
-            echo "Waktu per klip:"; cat "$TIMING"
-          fi
-          JUMLAH=$(find "clips/$JOB_ID" -name '*.mp4' | wc -l)
-          echo "Klip terkumpul: $JUMLAH dari $N yang dibutuhkan"
           if [ "$JUMLAH" -eq 0 ]; then
-            echo "Tidak ada klip sama sekali. Kaggle tidak mengirim output." >&2
+            echo "Tidak ada klip sama sekali. Lihat pesan Telegram per scene untuk sebab asli." >&2
+            kabar "Render job $JOB_ID: 0 klip jadi. Penyebab per scene sudah dikirim di pesan sebelumnya."
             exit 1
           fi
-          if [ "$JUMLAH" -lt "$N" ]; then
-            echo "Klip sebagian saja ($JUMLAH dari $N). Render tetap jalan dengan klip yang ada."
-            kabar "Render: klip sebagian $JUMLAH dari $N, render tetap jalan"
+          if [ "$JUMLAH" -lt "$TOTAL_SCENE" ]; then
+            kabar "Render job $JOB_ID: klip sebagian $JUMLAH dari $TOTAL_SCENE. Render tetap jalan dengan yang ada. Scene gagal disebut di pesan sebelumnya."
           fi
-          for F in $(find "clips/$JOB_ID" -name '*.mp4' | sort | head -n "$N"); do
-            ffprobe -v error -select_streams v:0 -show_entries stream=codec_type,width,height -of csv=p=0 "$F"
-          done
-          python -m studio attach-clips --job "$JOB_ID" --folder "clips/$JOB_ID" --limit "$LIMIT"
+
+          python -m studio attach-clips --job "$JOB_ID" --folder "clips/$JOB_ID" --limit 0 || {
+            echo "attach-clips gagal." >&2
+            exit 1
+          }
           kabar "Render: $JUMLAH klip selesai, siap render video."
 
       - name: Cek klip asli
