@@ -77,18 +77,20 @@ def attach_clips(job: Job, folder: Path, limit: int = 0) -> list[dict[str, Any]]
     """Pasangkan klip hasil Kaggle ke scene berurutan. Satu scene = satu klip."""
     folder = Path(folder)
     files = sorted(
-        (p for p in folder.rglob("*.mp4") if p.stat().st_size > 100_000),
+        (p for p in folder.rglob("*.mp4") if p.stat().st_size > 10_000),
         key=lambda p: p.name,
     )
     scenes = scenes_for_job(job, limit)
     if not scenes:
         raise StudioError(f"Job {job.id} tidak punya scene. Isi job.json dulu.")
     if not files:
-        raise StudioError(f"Tidak ada .mp4 lebih dari 100 KB di {folder}.")
+        raise StudioError(f"Tidak ada .mp4 di {folder}.")
     if len(files) < len(scenes):
-        raise StudioError(
-            f"Klip kurang: butuh {len(scenes)} klip untuk {len(scenes)} scene, ada {len(files)}."
+        LOG.warning(
+            "Klip kurang: butuh %s, ada %s. Render memakai klip yang ada dulu.",
+            len(scenes), len(files),
         )
+        scenes = scenes[:len(files)]
     inbox = config.paths().clips
     inbox.mkdir(parents=True, exist_ok=True)
     shots: list[dict[str, Any]] = []

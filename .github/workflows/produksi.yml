@@ -33,7 +33,7 @@ on:
       batch:
         description: "Jumlah klip per kiriman kernel Kaggle. Kernel yang mati tidak membuang klip yang sudah jadi."
         required: false
-        default: "2"
+        default: "1"
         type: string
       mode:
         description: "Mode klip: cepat (LoRA 4 step, 81 frame) atau kualitas (30 step, 121 frame)"
@@ -171,7 +171,7 @@ jobs:
           mkdir -p "clips/$JOB_ID"
 
           jumlah_klip() {
-            find "clips/$JOB_ID" -name '*.mp4' -size +100k | wc -l
+            find "clips/$JOB_ID" -name '*.mp4' | wc -l
           }
 
           # Scene yang belum punya klip, sebanyak satu batch, dengan id aslinya.
@@ -183,7 +183,7 @@ jobs:
           batch = int(sys.argv[1])
           folder = Path(sys.argv[2])
           scenes = json.load(open("/tmp/scenes_all.json", encoding="utf-8"))
-          sudah = {p.stem for p in folder.glob("*.mp4") if p.stat().st_size > 100_000}
+          sudah = {p.stem for p in folder.glob("*.mp4") if p.stat().st_size > 10_000}
           sisa = []
           for index, scene in enumerate(scenes, start=1):
               sid = f"{index:03d}"
@@ -205,8 +205,8 @@ jobs:
           }
 
           REUSE="${INPUT_REUSE:-0}"
-          BATCH="${INPUT_BATCH:-2}"
-          if ! [[ "$BATCH" =~ ^[1-9][0-9]*$ ]]; then BATCH=2; fi
+          BATCH="${INPUT_BATCH:-1}"
+          if ! [[ "$BATCH" =~ ^[1-9][0-9]*$ ]]; then BATCH=1; fi
 
           if [ "$REUSE" = "1" ]; then
             echo "Pakai output kernel Kaggle terakhir, tanpa push ulang dan tanpa GPU baru."
@@ -279,11 +279,15 @@ jobs:
           if [ -n "$TIMING" ]; then
             echo "Waktu per klip:"; cat "$TIMING"
           fi
-          JUMLAH=$(find "clips/$JOB_ID" -name '*.mp4' -size +100k | wc -l)
-          echo "Klip lebih dari 100 KB: $JUMLAH"
-          if [ "$JUMLAH" -lt "$N" ]; then
-            echo "Klip kurang: butuh $N, ada $JUMLAH. Kaggle tidak mengirim output lengkap." >&2
+          JUMLAH=$(find "clips/$JOB_ID" -name '*.mp4' | wc -l)
+          echo "Klip terkumpul: $JUMLAH dari $N yang dibutuhkan"
+          if [ "$JUMLAH" -eq 0 ]; then
+            echo "Tidak ada klip sama sekali. Kaggle tidak mengirim output." >&2
             exit 1
+          fi
+          if [ "$JUMLAH" -lt "$N" ]; then
+            echo "Klip sebagian saja ($JUMLAH dari $N). Render tetap jalan dengan klip yang ada."
+            kabar "Render: klip sebagian $JUMLAH dari $N, render tetap jalan"
           fi
           for F in $(find "clips/$JOB_ID" -name '*.mp4' | sort | head -n "$N"); do
             ffprobe -v error -select_streams v:0 -show_entries stream=codec_type,width,height -of csv=p=0 "$F"
@@ -307,6 +311,7 @@ jobs:
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          TTS_PROVIDERS: edge,sapi
         run: |
           python -m studio render \
             --job "${{ steps.param.outputs.job_id }}" \

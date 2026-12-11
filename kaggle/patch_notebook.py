@@ -27,8 +27,8 @@ MODE_CEPAT = {
     "steps": 8,
     "num_frames": 81,
     "guidance": 3.5,
-    "width": 576,
-    "height": 1024,
+    "width": 480,
+    "height": 832,
 }
 MODE_KUALITAS = {
     "steps": 30,

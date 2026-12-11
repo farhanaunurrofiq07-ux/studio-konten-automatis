@@ -112,7 +112,9 @@ def _sapi(text: str, out_path: Path) -> Path:
 
 
 def _silent(text: str, out_path: Path) -> Path:
-    """Cadangan terakhir: audio senyap, supaya render tetap selesai."""
+    """Cadangan terakhir: audio senyap. Hanya dipakai bila .env meminta silent."""
+    if config.env("ALLOW_SILENT_TTS", "") != "1":
+        raise StudioError("Provider senyap dilarang. Isi ALLOW_SILENT_TTS=1 bila mau.")
     target = out_path.with_suffix(".m4a")
     seconds = estimate_seconds(text)
     ffmpeg(
