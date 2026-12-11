@@ -66,17 +66,28 @@ jobs:
 
       - name: Simpan content_plan.csv dan job
         run: |
+          set -euo pipefail
           git config user.name "studio-konten-bot"
           git config user.email "actions@users.noreply.github.com"
-          git add content_plan.csv
           JOB_ID="${{ steps.plan.outputs.job_id }}"
+          if [ -f content_plan.csv ]; then
+            git add content_plan.csv
+          else
+            echo "content_plan.csv tidak ada di checkout." >&2
+          fi
+          # jobs/ di-gitignore, jadi pakai -f. Tambah satu folder, bukan nama file
+          # tertentu: git add gagal total kalau ada satu pathspec yang tidak ada.
           if [ -n "$JOB_ID" ] && [ -d "jobs/$JOB_ID" ]; then
-            git add -f "jobs/$JOB_ID/job.json" "jobs/$JOB_ID/shots.csv"
+            ls -la "jobs/$JOB_ID"
+            git add -f "jobs/$JOB_ID"
+          else
+            echo "Folder jobs/$JOB_ID tidak ada, job tidak disimpan." >&2
           fi
           if git diff --cached --quiet; then
             echo "Tidak ada perubahan untuk di-commit."
           else
             git commit -m "Rencana harian ${JOB_ID}"
+            git pull --rebase --autostash
             git push
           fi
 

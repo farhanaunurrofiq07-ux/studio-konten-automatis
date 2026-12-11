@@ -132,9 +132,19 @@ jobs:
             python -m studio kabar --teks "$1" || echo "kabar gagal, lanjut"
           }
 
+          # Job harus ada di repo. Tanpa ini, python -m studio keluar dengan kode 2
+          # dan pesan yang tidak jelas.
+          if [ ! -f "jobs/$JOB_ID/job.json" ]; then
+            echo "Job $JOB_ID tidak ada di repo (jobs/$JOB_ID/job.json)." >&2
+            echo "Jalankan 'Rencana harian' dulu supaya job tersimpan." >&2
+            kabar "Render: job $JOB_ID belum tersimpan di repo. Jalankan Rencana harian dulu." || true
+            exit 1
+          fi
+
           MODE="${INPUT_MODE:-}"
           if [ "$MODE" != "cepat" ] && [ "$MODE" != "kualitas" ]; then
-            MODE=$(python -m studio mode --job "$JOB_ID")
+            MODE=$(python -m studio mode --job "$JOB_ID" 2>/dev/null || echo cepat)
+            echo "Mode dari job.json: $MODE"
           fi
           python -m studio set-mode --job "$JOB_ID" --mode "$MODE"
 
