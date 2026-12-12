@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
 """Bikin voice over (edge-tts gratis), taruh di atas musik, lalu ganti audio video."""
-import asyncio, edge_tts, os, wave, subprocess, sys
+import asyncio, os, wave, subprocess, sys
+try:
+    import edge_tts
+except Exception:
+    edge_tts = None
 import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -57,6 +61,18 @@ def read_wav(p):
 def dur_of(p):
     return len(read_wav(p))/SR
 
+def mux(cfg, tag, p=None):
+    src = os.path.join(HERE, cfg["src"])
+    out = os.path.join(HERE, cfg["out"])
+    p = p or os.path.join(HERE, "out", "mix_%s.wav" % tag)
+    subprocess.run([FF, "-y", "-v", "error", "-i", src, "-i", p,
+                    "-map", "0:v", "-map", "1:a", "-c:v", "copy",
+                    "-af", "loudnorm=I=-14:TP=-1.5:LRA=11",
+                    "-ar", "48000", "-ac", "2",
+                    "-c:a", "aac", "-b:a", "160k", "-shortest", out], check=True)
+    print("SELESAI", out, os.path.getsize(out))
+
+
 def build(cfg, tag):
     os.makedirs(VO, exist_ok=True)
     total = cfg["bounds"][-1]
@@ -97,15 +113,12 @@ def build(cfg, tag):
         w.setnchannels(1); w.setsampwidth(2); w.setframerate(SR)
         w.writeframes((np.stack([mix, mix], 1)*32767).astype(np.int16).tobytes())
 
-    src = os.path.join(HERE, cfg["src"])
-    out = os.path.join(HERE, cfg["out"])
-    subprocess.run([FF, "-y", "-v", "error", "-i", src, "-i", p,
-                    "-map", "0:v", "-map", "1:a", "-c:v", "copy",
-                    "-af", "loudnorm=I=-14:TP=-1.5:LRA=11",
-                    "-c:a", "aac", "-b:a", "160k", "-shortest", out], check=True)
-    print("SELESAI", out, os.path.getsize(out))
+    mux(cfg, tag, p)
 
 if __name__ == "__main__":
     which = sys.argv[1] if len(sys.argv) > 1 else "both"
+    if which == "remix":
+        mux(V3, "v3")
+        mux(V4, "v4")
     if which in ("3", "both"): build(V3, "v3")
     if which in ("4", "both"): build(V4, "v4")
