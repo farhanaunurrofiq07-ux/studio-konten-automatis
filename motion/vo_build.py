@@ -44,7 +44,7 @@ V4 = dict(
         "Kalah di perut, bukan di tembok.",
     ])
 
-async def synth(text, path, voice="id-ID-ArdiNeural", rate="-3%"):
+async def synth(text, path, voice="id-ID-ArdiNeural", rate="+8%"):
     c = edge_tts.Communicate(text, voice, rate=rate)
     await c.save(path)
 
@@ -88,8 +88,8 @@ def build(cfg, tag):
         start = b[i]+0.22
         d = dur_of(wav)
         limit = slot-0.45
-        if d > limit:  # percepat kalau kepanjangan
-            tempo = min(1.35, d/limit)
+        if d > limit:  # percepat kalau kepanjangan (maks 1.25x biar tidak seperti robot)
+            tempo = min(1.25, d/limit)
             fast = os.path.join(VO, "%s_%02d_f.wav" % (tag, i))
             subprocess.run([FF, "-y", "-v", "error", "-i", wav, "-filter:a", "atempo=%.4f" % tempo,
                             "-c:a", "pcm_s16le", fast], check=True)
