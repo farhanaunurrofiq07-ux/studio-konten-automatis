@@ -36,11 +36,11 @@ V4 = dict(
     lines=[
         "Kenapa Mataram gagal merebut Batavia?",
         "Dua kali mencoba. Hasilnya sama.",
-        "Jalan kaki lima ratus kilometer, dari pedalaman Jawa tengah ke pesisir utara.",
-        "Beras jadi senjata. Pasukan makan dari lumbung di sepanjang jalan.",
-        "Lumbungnya dibakar. Tanpa makan, tidak ada serangan.",
-        "Penyakit ikut bertempur: rawa, nyamuk, air kotor.",
-        "Laut bukan miliknya. VOC bisa memasok ulang.",
+        "Jalan kaki lima ratus kilometer ke Batavia.",
+        "Beras jadi senjata. Makan dari lumbung.",
+        "Lumbungnya dibakar VOC.",
+        "Penyakit ikut menyerang: rawa dan nyamuk.",
+        "Laut dikuasai VOC. Pasokan masuk.",
         "Kalah di perut, bukan di tembok.",
     ])
 
